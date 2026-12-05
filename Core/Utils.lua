@@ -64,6 +64,20 @@ function Utils.FreeBagSlots()
     return free
 end
 
+-- Free slots an item could be taken into: general bags plus profession bags of its kind (herb bag for herbs...).
+-- Item family and bag family are bit fields [docs: C_Item.GetItemFamily, C_Container.GetContainerNumFreeSlots].
+function Utils.RoomFor(itemID)
+    local fam = C_Item.GetItemFamily and C_Item.GetItemFamily(itemID)
+    if type(fam) ~= "number" then fam = 0 end
+    local free = 0
+    for _, bag in ipairs(BAGS) do
+        local n, family = C_Container.GetContainerNumFreeSlots(bag)
+        if type(family) ~= "number" then family = 0 end
+        if n and (family == 0 or bit.band(fam, family) ~= 0) then free = free + n end
+    end
+    return free
+end
+
 -- Stacks of an item in the bags: { { bag =, slot =, count =, locked = }, ... }
 function Utils.BagStacks(itemID)
     local list = {}

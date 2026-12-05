@@ -34,6 +34,12 @@ A `C_Timer` ticker (0.15 s, Blizzard's Open All delay) runs rounds of three phas
 3. **send**: `GetSendMailPrice` vs `GetMoney`, then `SendMail(fullName, subject, "")`; the next round starts on
    `MAIL_SEND_SUCCESS`.
 
+**Take jobs** (`PlanTake` / `StartTake`, kind `"take"`): only the take phase, into this character's bags. Gold first
+(`TakeInboxMoney` on `Inbox:FirstMoneyMail()`, not COD/GM; settled like a take, credited by the `GetMoney` diff),
+then the picked stacks with no 12-stack limit. A mail stack can't be split, so the plan shows the overshoot
+(`extra`). Stops when no free slot fits the item (`Utils.RoomFor`: general + matching profession bags, like Open All
+stopping at 0 free). Stop leaves Blizzard's Send Mail attachments alone.
+
 Stops (attachments taken off again) on: Stop, mailbox closed, `MAIL_FAILED`, a take that doesn't arrive, not enough
 gold, bags full. The game's red error text (`UI_ERROR_MESSAGE`) is shown with the reason.
 

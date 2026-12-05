@@ -3,7 +3,7 @@ local ADDON_NAME, CF = ...
 _G["CourierForever"] = CF
 
 CF.name = ADDON_NAME
-CF.version = "0.4.0"
+CF.version = "0.5.0"
 CF.modules = {}
 CF.moduleOrder = {}
 CF.isInitialized = false

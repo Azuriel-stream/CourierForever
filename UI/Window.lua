@@ -2,7 +2,8 @@ local ADDON_NAME, CF = ...
 
 -- The Courier window, in Bulwark's look (UI/Kit.lua). Banner, tab bar (Items | Orders), page, footer.
 -- Items tab, two modes:
---   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); tick, pick, send.
+--   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); tick, then Send (pick a
+--             recipient) or Take (into this character's bags). A Gold row on top when mail carries gold (Take only).
 --             Gold strips above the list when this mailbox can fill someone's standing order (Fill).
 --   snapshot: anywhere else; a character's mailbox (or all of them) as last seen; tick + amounts → Order
 --             (standing order for the logged-in character); movable.
@@ -21,6 +22,7 @@ local STRIP_H, MAX_STRIPS = 30, 2
 local FOOTER_H = 96
 local HEIGHT = -LIST_TOP + MAX_ROWS * ROW_H + 10 + FOOTER_H
 local ORDER_ROW_H = 44
+local GOLD_ICON = "Interface\\Icons\\INV_Misc_Coin_01"
 
 local win
 local infoTicker
@@ -32,7 +34,8 @@ local offset, orderOffset = 0, 0
 local rowsShown = MAX_ROWS
 local visible = {}         -- filtered groups
 local src                  -- the data shown: CF.Inbox (live) or a snapshot view
-W.selected = {}            -- [itemID] = units to send (live)
+W.selected = {}            -- [itemID] = units to send or take (live)
+W.takeGold = false         -- the Gold row is ticked (live; Take only)
 W.orderSel = {}            -- [itemID] = units to order (snapshot)
 W.viewChar = nil           -- whose snapshot is shown away from a mailbox (or CF.Snapshot.ALL)
 W.tab = "items"
@@ -76,10 +79,24 @@ end
 ---------------------------------------------------------------------------------------------------
 local function CategoryLabel(key) return L["CAT_" .. key] end
 
+-- Live: a Gold row (pseudo item) when mail carries gold Courier may take.
+local goldGroup
+local function GoldGroup()
+    if not Live() or (CF.Inbox.money or 0) <= 0 then return nil end
+    goldGroup = goldGroup or { isGold = true, itemID = "gold", icon = GOLD_ICON, quality = 1, urgent = 0,
+        stacks = 0, entries = {} }
+    goldGroup.name = L["GOLD"]
+    goldGroup.count = CF.Inbox.money
+    goldGroup.mails = CF.Inbox.moneyMails or 0
+    return goldGroup
+end
+
 local function Filter()
     local text = strtrim(win.search:GetText() or ""):lower()
     local cat = CF.db.category or "ALL"
     visible = {}
+    local gold = GoldGroup()
+    if gold and cat == "ALL" and (text == "" or gold.name:lower():find(text, 1, true)) then visible[1] = gold end
     for _, g in ipairs(src and src.groups or {}) do
         local okCat = (cat == "ALL") or (g.category == cat) or (cat == "EXPIRING" and g.urgent > 0)
         local okText = (text == "") or (g.name:lower():find(text, 1, true) ~= nil)
@@ -91,6 +108,7 @@ end
 
 -- Live: drop selections for items that left the mailbox; clamp amounts to what's there.
 local function CleanSelection()
+    if (CF.Inbox.money or 0) <= 0 then W.takeGold = false end
     for id, qty in pairs(W.selected) do
         local g = CF.Inbox.byID[id]
         if not g then
@@ -105,9 +123,14 @@ local function Selectable()
     return Live() or (src ~= nil and not OwnSnapshot())
 end
 
+local function IsTicked(g)
+    if g.isGold then return Live() and W.takeGold end
+    return Sel()[g.itemID]
+end
+
 local function PaintRow(row)
     local g = row.group
-    local sel = g and Selectable() and Sel()[g.itemID]
+    local sel = g and Selectable() and IsTicked(g)
     local urgent = g and g.urgent > 0
     if sel then
         row.bg:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
@@ -129,12 +152,19 @@ local function UpdateRows()
         if g then
             row.icon:SetTexture(g.icon)
             row.name:SetText(g.name)
-            row.name:SetTextColor(Utils.QualityColor(g.quality))
-            row.count:SetText(string.format(L["ROW_COUNT"], g.count))
-            local sel = selectable and Sel()[g.itemID]
+            if g.isGold then
+                Kit.SetTextColor(row.name, C.goldText)
+                row.count:SetWidth(150)
+                row.count:SetText(Utils.Money(g.count))
+            else
+                row.name:SetTextColor(Utils.QualityColor(g.quality))
+                row.count:SetWidth(48)
+                row.count:SetText(string.format(L["ROW_COUNT"], g.count))
+            end
+            local sel = selectable and IsTicked(g)
             row.check:SetShown(selectable)
             row.check:SetChecked(sel ~= nil and sel ~= false)
-            if sel then
+            if sel and not g.isGold then
                 row.qty:Show()
                 if not row.qty.focused then row.qty:SetText(tostring(sel)) end
             else
@@ -173,7 +203,7 @@ local function UpdateRows()
         empty = L["NO_SNAPSHOT"]
     elseif Live() and not CF.Inbox.scanned then
         empty = L["LOADING"]
-    elseif #src.groups == 0 then
+    elseif #src.groups == 0 and total == 0 then
         empty = L["EMPTY"]
     elseif total == 0 then
         empty = L["EMPTY_FILTER"]
@@ -287,21 +317,49 @@ local function UpdateFooter()
     end
     local job = CF.Dispatcher.job
     if job then
+        -- The running job's button turns into Stop; the other one waits.
+        local taking = job.kind == "take"
         win.summary:SetText(job.status or "")
         Kit.SetTextColor(win.summary, C.goldText)
-        win.send:SetLabel(L["STOP"])
-        win.send:SetActive(true)
+        win.send:SetLabel(taking and L["SEND"] or L["STOP"])
+        win.send:SetActive(not taking)
+        win.take:SetLabel(taking and L["STOP"] or L["TAKE"])
+        win.take:SetActive(taking)
         return
     end
     win.send:SetLabel(L["SEND"])
+    win.take:SetLabel(L["TAKE"])
     local plan = CF.Dispatcher:Plan(win.to:GetText(), W.selected)
-    W.plan = plan
-    if plan.count == 0 and CF.Dispatcher.lastResult then
+    local take = CF.Dispatcher:PlanTake(W.selected, W.takeGold)
+    W.plan, W.takePlan = plan, take
+    win.take:SetActive(not take.problem)
+    local hasTo = strtrim(win.to:GetText() or "") ~= ""
+    if plan.count == 0 and take.gold == 0 and CF.Dispatcher.lastResult then
         win.summary:SetText(CF.Dispatcher.lastResult)
         Kit.SetTextColor(win.summary, C.text)
-    elseif plan.count == 0 then
+    elseif plan.count == 0 and take.gold == 0 then
         win.summary:SetText(L["SUMMARY_NONE"])
         Kit.SetTextColor(win.summary, C.muted)
+    elseif not hasTo or plan.count == 0 then
+        -- No recipient (or only gold ticked): what Take would do.
+        local parts = {}
+        if take.count > 0 then
+            parts[#parts + 1] = string.format(L["TAKE_SUMMARY"], take.count, take.stacks, take.slots)
+        end
+        if take.gold > 0 then
+            parts[#parts + 1] = string.format(L["TAKE_SUMMARY_GOLD"], Utils.Money(take.gold), take.goldMails)
+        end
+        if take.extra > 0 then parts[#parts + 1] = string.format(L["TAKE_SUMMARY_EXTRA"], take.extra) end
+        local text = table.concat(parts, " ")
+        if take.problem then
+            text = text .. "\n|cffFF5555" .. take.problem .. "|r"
+        elseif take.bagsWarn then
+            text = text .. "\n|cffFF5555" .. string.format(L["TAKE_BAGS_WARN"], take.free) .. "|r"
+        elseif plan.count > 0 and not hasTo then
+            text = text .. "\n|cff999999" .. L["TAKE_HINT_SEND"] .. "|r"
+        end
+        win.summary:SetText(text)
+        Kit.SetTextColor(win.summary, C.text)
     else
         local text = string.format(L["SUMMARY"], plan.count, plan.stacks, plan.mails, Utils.Money(plan.postage), plan.free)
         if plan.leftoverUnits > 0 then
@@ -403,6 +461,10 @@ end
 -- Building
 ---------------------------------------------------------------------------------------------------
 local function Select(g, on)
+    if g.isGold then
+        W.takeGold = Live() and on or false
+        return
+    end
     local sel = Sel()
     if on then
         sel[g.itemID] = sel[g.itemID] or g.count
@@ -415,6 +477,13 @@ local function RowOnEnter(row)
     local g = row.group
     if not g then return end
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    if g.isGold then
+        GameTooltip:SetText(L["GOLD"], 1, 0.82, 0)
+        GameTooltip:AddLine(Utils.Money(g.count), 1, 1, 1)
+        GameTooltip:AddLine(string.format(L["GOLD_TIP"], g.mails), 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+        return
+    end
     if g.link then GameTooltip:SetHyperlink(g.link) else GameTooltip:SetText(g.name) end
     GameTooltip:AddLine(string.format(L["TIP_MAILS"], g.mails, g.stacks), 0.8, 0.8, 0.8)
     -- All-characters view: who holds how many
@@ -482,7 +551,7 @@ local function BuildRow(parent, i)
     row.qty:SetMaxLetters(5)
     row.qty:SetJustifyH("RIGHT")
     row.qty:HookScript("OnTextChanged", function(self, userInput)
-        if not userInput or not row.group then return end
+        if not userInput or not row.group or row.group.isGold then return end
         local n = tonumber(self:GetText())
         if n and n > 0 then
             -- Sending is capped by what's in the mailbox; an order may ask for more than is there now.
@@ -509,7 +578,7 @@ local function BuildRow(parent, i)
 
     row:SetScript("OnClick", function()
         if row.group and Selectable() then
-            Select(row.group, Sel()[row.group.itemID] == nil)
+            Select(row.group, not IsTicked(row.group))
             W:Refresh()
         end
     end)
@@ -842,7 +911,7 @@ local function Build()
     local toLabel = Kit.Text(lf, 12, C.goldText)
     toLabel:SetPoint("TOPLEFT", 14, -16)
     toLabel:SetText(L["TO"])
-    win.to = Kit.EditBox(lf, 232, "CourierForeverTo", L["TO_PLACEHOLDER"])
+    win.to = Kit.EditBox(lf, 176, "CourierForeverTo", L["TO_PLACEHOLDER"])
     win.to:SetPoint("LEFT", toLabel, "RIGHT", 10, 0)
     win.to:SetMaxLetters(77)
     win.to:HookScript("OnTextChanged", function() UpdateFooter() end)
@@ -878,6 +947,22 @@ local function Build()
     end, "CourierForeverSend")
     win.send:SetHeight(28)
     win.send:SetPoint("BOTTOMRIGHT", -12, 12)
+    -- Take: the ticked items (and gold) into this character's bags; no recipient needed.
+    win.take = Kit.Button(lf, L["TAKE"], 112, function()
+        if CF.Dispatcher.job then
+            CF.Dispatcher:Stop(L["STOP_USER"])
+            return
+        end
+        local plan = CF.Dispatcher:PlanTake(W.selected, W.takeGold)
+        if CF.Dispatcher:StartTake(plan) then
+            W.selected = {}
+            W.takeGold = false
+        end
+        W:Refresh()
+    end, "CourierForeverTake")
+    win.take:SetHeight(24)
+    win.take:SetPoint("TOPRIGHT", -12, -12)
+    Kit.Tooltip(win.take, L["TAKE"], L["TAKE_TIP"])
 
     -- Note (snapshot / orders) and the Order button (snapshot)
     win.note = Kit.Text(footer, 12, C.muted)

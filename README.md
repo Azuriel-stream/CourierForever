@@ -19,6 +19,14 @@ sends them, one mail after another, until the order is done.
 - **Your characters** appear in the recipient list after they log in once with Courier enabled (same realm and
   faction). Names you type are remembered after the first mail. Mail needs the **full name** (first name and surname).
 
+## Take into your bags
+
+Need something for this character? Tick the items (and the **Gold** row, shown on top when mail carries gold, for
+example auction sales) and press **Take**: no recipient needed. Courier takes them from however many mails they're
+spread over, expiring stacks first, gold first. A stack in a mail can't be split, so asking for 30 from stacks of 20
+brings 40; the summary says so before you press Take. Bag space is a warning, not a blocker: Courier takes until the
+bags are full, then tells you what it took. COD and GM mail stay manual.
+
 ## Mailbox snapshots
 
 Every time a character opens a mailbox, Courier remembers what it held. Away from a mailbox, `/courier` or the
@@ -44,13 +52,13 @@ with its progress and who holds the items, and cancels orders.
 | **Courier** button (beside Blizzard's Inbox / Send Mail tabs) or `/courier` | show or hide the window; at a mailbox the choice is remembered for the next visit |
 | minimap button, `/courier minimap on` / `off` | open Courier anywhere (snapshots); hide the button |
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
-
-When you open a mail, Courier moves beside it and moves back when the mail closes.
 | `/courier forget <name>` | remove a typed recipient |
 | `/courier orders` | list open standing orders in chat |
-| `/courier log` | the last send, step by step (for bug reports) |
+| `/courier log` | the last send or take, step by step (for bug reports) |
 | `/courier status` | version and settings |
 | `/courier debug` | last blocked action (for bug reports) |
+
+When you open a mail, Courier moves beside it and moves back when the mail closes.
 
 ## Tests
 

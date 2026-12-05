@@ -11,12 +11,12 @@ H.ME = "Banky Vault"
 
 local function Link(id) return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[" .. H.NAMES[id] .. "]|h|r" end
 
--- opts: mails = { { days =, cod =, gm =, items = { {id, count}, ... } }, ... }, slots = backpack size,
+-- opts: mails = { { days =, cod =, gm =, money =, items = { {id, count}, ... } }, ... }, slots = backpack size,
 --       bagItems = { {id, count}, ... }, money = copper, takeFails = true (server refuses takes)
 function H.Install(s, opts)
     opts = opts or {}
     local env = s.env
-    local m = { mails = {}, bags = {}, attach = {}, cursor = nil, sent = {}, takes = {},
+    local m = { mails = {}, bags = {}, attach = {}, cursor = nil, sent = {}, takes = {}, moneyTakes = {},
                 money = opts.money or 100000, pending = false }
     s.mailbox = m
     s.units.player.name, s.units.player.surname = "Banky", "Vault"
@@ -28,8 +28,8 @@ function H.Install(s, opts)
     end
 
     for _, x in ipairs(opts.mails or {}) do
-        local mail = { days = x.days or 30, cod = x.cod or 0, gm = x.gm or false, items = {} }
-        for j, it in ipairs(x.items) do mail.items[j] = { id = it[1], count = it[2] } end
+        local mail = { days = x.days or 30, cod = x.cod or 0, gm = x.gm or false, money = x.money or 0, items = {} }
+        for j, it in ipairs(x.items or {}) do mail.items[j] = { id = it[1], count = it[2] } end
         table.insert(m.mails, mail)
     end
     for b = 0, 4 do m.bags[b] = { size = (b == 0) and (opts.slots or 16) or 0 } end
@@ -64,7 +64,7 @@ function H.Install(s, opts)
         if not x then return end
         local n = 0
         for j = 1, 16 do if x.items[j] then n = n + 1 end end
-        return nil, nil, "Alt", "Stuff", 0, x.cod, x.days, n, true, false, false, true, x.gm
+        return nil, nil, "Alt", "Stuff", x.money, x.cod, x.days, n > 0 and n or nil, true, false, false, true, x.gm
     end
     env.GetInboxItem = function(i, j)
         local it = m.mails[i] and m.mails[i].items[j]
@@ -110,6 +110,29 @@ function H.Install(s, opts)
             if not it.taking then return end
             x.items[j] = nil
             s:Fire("MAIL_INBOX_UPDATE")
+            if not next(x.items) and x.money == 0 then
+                env.C_Timer.After(0.4, function()
+                    for k, mm in ipairs(m.mails) do if mm == x then table.remove(m.mails, k) break end end
+                    s:Fire("MAIL_INBOX_UPDATE")
+                end)
+            end
+        end)
+    end
+    -- Gold: same timing as items; a mail left with nothing is deleted.
+    env.TakeInboxMoney = function(i)
+        local x = m.mails[i]
+        table.insert(m.moneyTakes, { mail = i, money = x and x.money })
+        if not x or x.money == 0 or x.takingMoney then return end
+        x.takingMoney = true
+        m.pending = true
+        env.C_Timer.After(0.3, function()
+            m.pending = false
+            m.money = m.money + x.money
+            s:Fire("PLAYER_MONEY")
+        end)
+        env.C_Timer.After(0.6, function()
+            x.money, x.takingMoney = 0, nil
+            s:Fire("MAIL_INBOX_UPDATE")
             if not next(x.items) then
                 env.C_Timer.After(0.4, function()
                     for k, mm in ipairs(m.mails) do if mm == x then table.remove(m.mails, k) break end end
@@ -122,7 +145,7 @@ function H.Install(s, opts)
     m.canCheck, m.checkWait, m.checks = false, 42, 0
     env.C_Mail = {
         IsCommandPending = function() return m.pending end,
-        HasInboxMoney = function() return false end,
+        HasInboxMoney = function(i) return m.mails[i] ~= nil and m.mails[i].money > 0 end,
         CanCheckInbox = function() return m.canCheck, m.canCheck and 0 or m.checkWait end,
     }
     env.CheckInbox = function() m.checks = m.checks + 1 end

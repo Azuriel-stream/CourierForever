@@ -14,6 +14,7 @@ Inbox.groups = {}   -- sorted by name: { itemID, name, link, icon, quality, cate
 Inbox.byID = {}
 Inbox.skipped = 0   -- COD/GM mails with items
 Inbox.urgentItems = 0
+Inbox.money, Inbox.moneyMails = 0, 0  -- gold Courier may take (not COD/GM mail), in how many mails
 Inbox.shown, Inbox.total = 0, 0
 Inbox.isOpen = false
 Inbox.listeners = {}
@@ -48,10 +49,15 @@ end
 
 function Inbox:Scan()
     local groups, byID, skipped, urgentItems = {}, {}, 0, 0
+    local money, moneyMails = 0, 0
     local maxAttach = Utils.Const(ATTACHMENTS_MAX_RECEIVE, 16)
     local shown, total = GetInboxNumItems()
     for i = 1, shown or 0 do
-        local _, _, sender, subject, _, cod, daysLeft, itemCount, _, _, _, _, isGM = GetInboxHeaderInfo(i)
+        local _, _, sender, subject, gold, cod, daysLeft, itemCount, _, _, _, _, isGM = GetInboxHeaderInfo(i)
+        -- Gold attached to a mail (auction sales...). COD and GM mail stay manual, as in Blizzard's Open All.
+        if type(gold) == "number" and gold > 0 and not ((cod and cod > 0) or isGM) then
+            money, moneyMails = money + gold, moneyMails + 1
+        end
         if itemCount and itemCount > 0 then
             if (cod and cod > 0) or isGM then
                 skipped = skipped + 1
@@ -95,8 +101,18 @@ function Inbox:Scan()
     end
     table.sort(groups, function(a, b) return a.name < b.name end)
     self.groups, self.byID, self.skipped, self.urgentItems = groups, byID, skipped, urgentItems
+    self.money, self.moneyMails = money, moneyMails
     self.shown, self.total = shown or 0, total or shown or 0
     self.scanned = true
+end
+
+-- The first mail (as the inbox is now) with gold Courier may take: not COD, not from a GM.
+function Inbox:FirstMoneyMail()
+    for i = 1, GetInboxNumItems() or 0 do
+        local _, _, _, _, gold, cod, _, _, _, _, _, _, isGM = GetInboxHeaderInfo(i)
+        if type(gold) == "number" and gold > 0 and not ((cod and cod > 0) or isGM) then return i end
+    end
+    return nil
 end
 
 -- MAIL_INBOX_UPDATE comes in bursts: rescan once, shortly after.
@@ -141,6 +157,7 @@ local function Closed()
     Inbox.fetching = false
     Inbox.scanned = false
     Inbox.groups, Inbox.byID, Inbox.skipped, Inbox.urgentItems = {}, {}, 0, 0
+    Inbox.money, Inbox.moneyMails = 0, 0
     Call(Inbox.closeListeners)
     Notify()
 end

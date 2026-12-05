@@ -3,6 +3,7 @@ local ADDON_NAME, CF = ...
 -- The send engine: inbox → bags → attachments → SendMail, in rounds of up to 12 stacks per mail.
 -- Forever: an addon may call SendMail from its own code, even from a timer [in-game 2026-12-05,
 -- kb/api-migration.md#mail], so one Send click works through the whole order.
+-- Take jobs (kind "take") run only the first phase: gold first, then the picked stacks into this character's bags.
 local D = CF:RegisterModule("Dispatcher")
 local Utils = CF.Utils
 local L = CF.L
@@ -217,18 +218,55 @@ function D:Plan(recipient, wanted)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- Take plan: what taking `wanted` ({ [itemID] = units }) and, with `withGold`, the mail gold into this
+-- character's bags takes. A mail stack can't be split (TakeInboxItem takes the whole attachment), so PickStacks'
+-- closest combination may bring a few more than asked (`extra`). Bag space is only estimated: taken items may
+-- top up stacks already in the bags, and profession bags hold their own kind. Taking stops when the bags are full.
+---------------------------------------------------------------------------------------------------
+function D:PlanTake(wanted, withGold)
+    local plan = { kind = "take", items = {}, count = 0, units = 0, gets = 0, stacks = 0, slots = 0, picks = {} }
+    for itemID, qty in pairs(wanted or {}) do
+        local g = CF.Inbox.byID[itemID]
+        if g and qty and qty > 0 then
+            qty = math.min(qty, g.count)
+            local list, sum = D.PickStacks(g.entries, qty)
+            plan.picks[itemID] = list
+            plan.items[itemID] = qty
+            plan.count = plan.count + 1
+            plan.units = plan.units + qty
+            plan.gets = plan.gets + sum
+            plan.stacks = plan.stacks + #list
+            plan.slots = plan.slots + math.min(#list, math.ceil(sum / Utils.MaxStack(itemID)))
+        end
+    end
+    plan.extra = plan.gets - plan.units
+    plan.gold = withGold and (CF.Inbox.money or 0) or 0
+    plan.goldMails = withGold and (CF.Inbox.moneyMails or 0) or 0
+    plan.free = Utils.FreeBagSlots()
+    plan.bagsWarn = plan.count > 0 and plan.free < plan.slots
+    if self.job then
+        plan.problem = L["ERR_BUSY"]
+    elseif plan.count == 0 and plan.gold == 0 then
+        plan.problem = L["ERR_NOTHING_TAKE"]
+    end
+    return plan
+end
+
+---------------------------------------------------------------------------------------------------
 -- Job
 ---------------------------------------------------------------------------------------------------
-function D:Start(plan)
-    if not plan or plan.problem or self.job then return false end
+local function NewJob(plan, kind)
     local job = {
+        kind = kind,
         recipient = plan.recipient,
         order = {}, names = {},
         need = {},       -- [itemID] = units still to take from the mailbox
         owed = {},       -- [itemID] = units in the bags still to attach
         mail = {},       -- [itemID] = units attached to the mail being packed
         sent = {},       -- [itemID] = units mailed
-        leftover = {},   -- [itemID] = units that stay in the bags (rest of a stack)
+        leftover = {},   -- [itemID] = units that stay in the bags (rest of a stack; take: more than asked)
+        got = {},        -- [itemID] = units that arrived in the bags
+        gold = 0,        -- copper taken from mail (take jobs)
         mailsSent = 0, postagePaid = 0, attachWaits = 0,
         phase = "take",
     }
@@ -240,9 +278,15 @@ function D:Start(plan)
     table.sort(job.order, function(a, b) return job.names[a] < job.names[b] end)
     job.startedAt = GetTime()
     job.retries = 0
-    self.job = job
-    self.lastResult = nil
+    D.job = job
+    D.lastResult = nil
     CF.db.lastTrace = {}
+    return job
+end
+
+function D:Start(plan)
+    if not plan or plan.problem or self.job or plan.kind == "take" then return false end
+    local job = NewJob(plan, "send")
     Trace("start: %s to %s; free slots %d, money %d", ItemList(plan.items, job.names), job.recipient,
         Utils.FreeBagSlots(), GetMoney() or 0)
 
@@ -252,6 +296,28 @@ function D:Start(plan)
     ticker = C_Timer.NewTicker(TICK, function() D:Tick() end)
     Notify()
     return true
+end
+
+-- Take: gold first (it needs no bag space), then the stacks, into this character's bags. Nothing is mailed.
+function D:StartTake(plan)
+    if not plan or plan.problem or self.job or plan.kind ~= "take" then return false end
+    local job = NewJob(plan, "take")
+    job.goldLeft = plan.gold > 0
+    Trace("start take: %s%s; free slots %d", ItemList(plan.items, job.names),
+        job.goldLeft and string.format(" + gold %d in %d mails", plan.gold, plan.goldMails) or "",
+        Utils.FreeBagSlots())
+    ticker = C_Timer.NewTicker(TICK, function() D:Tick() end)
+    Notify()
+    return true
+end
+
+-- "Silk Cloth ×44, 12g 30s" for a take job.
+local function Taken(job)
+    local text = ItemList(job.got, job.names)
+    if job.gold > 0 then
+        text = (text ~= "" and (text .. ", ") or "") .. Utils.Money(job.gold)
+    end
+    return text ~= "" and text or L["NOTHING"]
 end
 
 local function EndJob(text)
@@ -267,6 +333,9 @@ end
 function D:Stop(reason)
     local job = self.job
     if not job then return end
+    if job.kind == "take" then
+        return EndJob(string.format(L["TAKE_STOPPED"], (tostring(reason):gsub("%.$", "")), Taken(job)))
+    end
     ClearCursor()
     -- Take the items off the unsent mail again (they go back to unlocked in the bags)
     if MailFrame and MailFrame:IsShown() then
@@ -279,6 +348,13 @@ end
 
 function D:Finish()
     local job = self.job
+    if job.kind == "take" then
+        local text = string.format(L["TAKE_DONE"], Taken(job))
+        if next(job.leftover) then
+            text = text .. " " .. string.format(L["TAKE_EXTRA"], ItemList(job.leftover, job.names))
+        end
+        return EndJob(text)
+    end
     local text = string.format(L["JOB_DONE"], job.mailsSent, job.recipient, ItemList(job.sent, job.names),
         Utils.Money(job.postagePaid))
     if next(job.leftover) then
@@ -302,14 +378,21 @@ end
 -- Start taking the next stack. true = took one (now waiting) or stopped; false = nothing more to take this round.
 function D:TakeNext()
     local job = self.job
-    local carry = CarryStacks(job) + AttachedCount()
+    local take = job.kind == "take"
+    local carry = take and 0 or (CarryStacks(job) + AttachedCount()) -- take jobs don't stop at one mail's worth
     if carry >= MaxAttach() then return false end
     local id
     for _, i in ipairs(job.order) do
         if job.need[i] > 0 then id = i; break end
     end
     if not id then return false end
-    if Utils.FreeBagSlots() < 1 then
+    if take then
+        -- Like Blizzard's Open All: stop when there's no free slot (here: none this item fits in).
+        if Utils.RoomFor(id) < 1 then
+            self:Stop(L["STOP_BAGS_FULL"])
+            return true
+        end
+    elseif Utils.FreeBagSlots() < 1 then
         if carry > 0 then return false end -- mail what we have; that frees the slots
         self:Stop(L["STOP_BAGS_FULL"])
         return true
@@ -335,7 +418,30 @@ function D:TakeNext()
     return true
 end
 
+-- Take the gold of the first mail that has some. true = took (now waiting); false = no gold left.
+function D:TakeMoneyNext()
+    local job = self.job
+    local i = CF.Inbox:FirstMoneyMail()
+    if not i then
+        job.goldLeft = false
+        return false
+    end
+    local _, _, _, _, gold, _, _, itemCount = GetInboxHeaderInfo(i)
+    local shown = GetInboxNumItems() or 0
+    job.wait = {
+        kind = "money", mail = i, money = gold, at = GetTime(), before = GetMoney() or 0,
+        shown = shown, lastInMail = (itemCount or 0) == 0, sawUpdate = false,
+    }
+    job.status = L["JOB_TAKING_GOLD"]
+    job.lastError = nil
+    Trace("take gold %d: mail %d/%d%s", gold or 0, i, shown, job.wait.lastInMail and " (empties the mail)" or "")
+    TakeInboxMoney(i)
+    Notify()
+    return true
+end
+
 local function Credit(job, id, n)
+    job.got[id] = (job.got[id] or 0) + n
     local use = math.min(n, job.need[id])
     job.need[id] = job.need[id] - use
     job.owed[id] = job.owed[id] + use
@@ -355,6 +461,27 @@ function D:SettleTake(w)
     local settled = w.sawUpdate
     if settled and w.lastInMail then settled = (GetInboxNumItems() or 0) < w.shown end
     if not settled and elapsed < SETTLE_MAX then return false end
+
+    if w.kind == "money" then
+        local gained = (GetMoney() or 0) - w.before
+        if gained <= 0 then
+            if elapsed < TAKE_TIMEOUT then return false end
+            job.retries = job.retries + 1
+            Trace("no gold arrived after %.1f s (inbox updated: %s), try %d", elapsed, tostring(w.sawUpdate),
+                job.retries)
+            if job.retries > TAKE_RETRIES then
+                self:Stop(L["STOP_GOLD_TIMEOUT"])
+                return false
+            end
+            job.wait = nil
+            return true
+        end
+        job.gold = job.gold + gained
+        Trace("gold +%d after %.1f s (inbox caught up: %s)", gained, elapsed, tostring(settled))
+        job.retries = 0
+        job.wait = nil
+        return true
+    end
 
     local got, wrong = 0, {}
     for itemID, n in pairs(Utils.BagMap()) do
@@ -480,6 +607,12 @@ function D:Tick()
     end
     if C_Mail.IsCommandPending() then return end
 
+    if job.kind == "take" then
+        if job.goldLeft and self:TakeMoneyNext() then return end
+        if self:TakeNext() then return end
+        if self.job then self:Finish() end
+        return
+    end
     if job.phase == "take" then
         if self:TakeNext() then return end
         job.phase = "attach"
@@ -520,7 +653,7 @@ local function OnEvent(_, event, ...)
         CF.Roster:SetLastRecipient(job.recipient)
         Notify()
     elseif event == "MAIL_INBOX_UPDATE" then
-        if w and w.kind == "take" and not w.sawUpdate then
+        if w and (w.kind == "take" or w.kind == "money") and not w.sawUpdate then
             w.sawUpdate = true
             Trace("MAIL_INBOX_UPDATE (%d mails)", GetInboxNumItems() or 0)
         end
@@ -531,6 +664,8 @@ local function OnEvent(_, event, ...)
             D:Stop(string.format(L["STOP_SEND_FAILED"], why))
         elseif w and w.kind == "take" then
             D:Stop(string.format(L["STOP_TAKE_FAILED"], job.names[w.itemID], why))
+        elseif w and w.kind == "money" then
+            D:Stop(string.format(L["STOP_GOLD_FAILED"], why))
         end
     elseif event == "UI_ERROR_MESSAGE" then
         local _, message = ...
