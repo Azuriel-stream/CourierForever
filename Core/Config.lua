@@ -10,6 +10,8 @@ CF.DefaultConfig = {
     lastRecipient = {},    -- [realm .. "|" .. sender] = fullName
     lastTrace = {},        -- the last send, step by step (/courier log)
     snapshots = {},        -- [realm] = { [fullName] = mailbox as last seen } (Modules/Snapshot.lua)
+    orders = {},           -- [realm] = { standing order, ... } (Modules/Orders.lua)
+    nextOrderId = 0,
     minimap = { angle = 200, hide = false },
     browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it
 }

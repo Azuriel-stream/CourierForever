@@ -25,6 +25,18 @@ Every time a character opens a mailbox, Courier remembers what it held. Away fro
 minimap button opens the same window read-only: pick any of your characters in the banner to see what's waiting in
 their mail ("seen 2 h ago"), with the expiry days still counting down. Mail that has expired since is left out.
 
+Pick **All characters** to see every mailbox combined; hover an item to see who holds how many.
+
+## Standing orders
+
+A character that needs items can order them. Open Courier away from a mailbox, pick another character's mailbox
+(or All characters), tick items, set amounts and press **Order**: the order is for the character you're logged in
+on. When any of your characters opens a mailbox that holds ordered items, Courier says so in chat and shows a gold
+strip with **Fill**: it ticks what's still needed (up to what's there) and addresses the mail; you press Send.
+Any Courier mail of the item to the requester counts; a partial fill leaves the rest open for the next mailbox.
+The requester hears about progress and completion at its next login. The **Orders** tab lists every open order
+with its progress and who holds the items, and cancels orders.
+
 ## Commands
 
 | Command | What it does |
@@ -35,6 +47,7 @@ their mail ("seen 2 h ago"), with the expiry days still counting down. Mail that
 
 When you open a mail, Courier moves beside it and moves back when the mail closes.
 | `/courier forget <name>` | remove a typed recipient |
+| `/courier orders` | list open standing orders in chat |
 | `/courier log` | the last send, step by step (for bug reports) |
 | `/courier status` | version and settings |
 | `/courier debug` | last blocked action (for bug reports) |

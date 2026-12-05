@@ -13,7 +13,8 @@ Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in t
 | `Modules/Roster.lua` | registers each character at login; recipient list; typed names remembered |
 | `Modules/Inbox.lua` | reads the inbox by index into one group per item type; COD/GM mail skipped |
 | `Modules/Snapshot.lua` | saves each character's mailbox on every read; read-only views with days counted from now |
-| `Modules/Dispatcher.lua` | plan (checks) + the send job |
+| `Modules/Dispatcher.lua` | plan (checks) + the send job; `OnMailSent(fn(recipient, items))` after each mail |
+| `Modules/Orders.lua` | standing orders: add (merges), fill offers per requester at a mailbox, delivery counting, login reports |
 | `UI/Kit.lua` | Bulwark's look (same author): palette, fills, gold lines, buttons, checkboxes, edit boxes, dropdown lists |
 | `UI/Window.lua` | live mode (docked to `MailFrame` / `OpenMailFrame`, send) and snapshot mode (anywhere, read-only, character picker) |
 | `UI/Minimap.lua` | minimap button (opens the window anywhere) |

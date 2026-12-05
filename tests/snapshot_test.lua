@@ -32,15 +32,16 @@ return function(_, t)
     t.ok(win.subtitle:GetText():find("just now"), "says how old it is: " .. tostring(win.subtitle:GetText()))
     local silk = H.Row(w, H.SILK)
     t.eq(silk and silk.group.count, 35, "silk ×35 in the snapshot")
-    t.ok(not silk.check:IsShown(), "no checkboxes in a snapshot")
+    t.ok(not silk.check:IsShown(), "no checkboxes in your own snapshot (nothing to order from yourself)")
     t.ok(not win.liveFooter:IsShown() and win.note:IsShown(), "send footer replaced by a note")
+    t.ok(not w.env.CourierForeverOrder:IsEnabled(), "Order button greyed out on your own snapshot")
     t.ok(win.charPick:IsShown() and not win.all:IsShown(), "character picker in the header row, no All box")
     t.eq(win.charPick.label:GetText(), H.ME, "picker shows just the name")
     local _, parent = win.charPick:GetPoint()
     t.ok(parent ~= win.banner, "picker isn't in the banner")
-    t.ok(win.note:GetText():find("Open a mailbox"), "note says how to act on it")
+    t.ok(win.note:GetText():find("own mailbox"), "note: pick another character to order from")
     silk:Click()
-    t.ok(next(CF.Window.selected) == nil, "clicking a row doesn't select in a snapshot")
+    t.ok(next(CF.Window.selected) == nil and next(CF.Window.orderSel) == nil, "clicking a row selects nothing here")
     t.ok(H.Row(w, H.BOX).group.urgent == 1, "lockbox expiring in 1 day is flagged")
 
     -- Two days later: the lockbox mail expired (gone), silk's 2.5-day mail now has half a day left
@@ -53,7 +54,10 @@ return function(_, t)
     -- Another character's snapshot
     db.snapshots.Realm["Caelia Dawnstriker"] = {
         at = T0, shown = 1, total = 1, skipped = 0, class = "MAGE",
-        groups = { { id = H.TIN, name = "Tin Ore", e = { { c = 7, x = T0 + 20 * 86400, s = "Alt", j = "ore" } } } },
+        groups = {
+            { id = H.TIN, name = "Tin Ore", e = { { c = 7, x = T0 + 20 * 86400, s = "Alt", j = "ore" } } },
+            { id = H.SILK, name = "Silk Cloth", e = { { c = 10, x = T0 + 20 * 86400, s = "Alt", j = "cloth" } } },
+        },
     }
     w.env.CourierForeverCharacter:Click()
     local list = CF.Kit.GetList()
@@ -64,8 +68,27 @@ return function(_, t)
     end
     t.ok(caelia, "Caelia is in the list")
     caelia:Click()
-    t.ok(H.Row(w, H.TIN) and not H.Row(w, H.SILK), "shows Caelia's mailbox")
-    t.ok(win.note:GetText():find("Caelia Dawnstriker"), "note names her")
+    t.ok(H.Row(w, H.TIN) and H.Row(w, H.SILK).group.count == 10, "shows Caelia's mailbox")
+    t.eq(win.charPick.label:GetText(), "Caelia Dawnstriker", "picker shows her")
+    t.ok(win.note:GetText():find("ordered for"), "note explains ordering")
+
+    -- All characters combined
+    w.env.CourierForeverCharacter:Click()
+    t.eq(list.rows[1].option.key, CF.Snapshot.ALL, "All characters is first in the list")
+    list.rows[1]:Click()
+    t.eq(win.charPick.label:GetText(), "All characters", "picker says All characters")
+    local silkAll = H.Row(w, H.SILK).group
+    t.eq(silkAll.count, 45, "silk combined: 35 + 10")
+    t.eq(silkAll.owners[H.ME], 35, "bank character holds 35")
+    t.eq(silkAll.owners["Caelia Dawnstriker"], 10, "Caelia holds 10")
+    t.eq(H.Row(w, H.TIN).group.owners["Caelia Dawnstriker"], 7, "tin only at Caelia")
+    t.ok(win.subtitle:GetText():find("2 mailboxes"), "subtitle counts the mailboxes")
+    H.Row(w, H.SILK):GetScript("OnEnter")(H.Row(w, H.SILK))
+    local found = false
+    for _, l in ipairs(w.env.GameTooltip._lines or {}) do
+        if tostring(l.text):find("Caelia Dawnstriker") then found = true end
+    end
+    t.ok(found, "tooltip lists who holds it")
 
     -- Back at a mailbox: the open window turns live and docks
     H.OpenMailbox(w)

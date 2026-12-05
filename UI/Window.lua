@@ -1,31 +1,44 @@
 local ADDON_NAME, CF = ...
 
--- The Courier window, in Bulwark's look (UI/Kit.lua). Two modes:
+-- The Courier window, in Bulwark's look (UI/Kit.lua). Banner, tab bar (Items | Orders), page, footer.
+-- Items tab, two modes:
 --   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); tick, pick, send.
---   snapshot: anywhere else; read-only view of a character's mailbox as last seen (Modules/Snapshot.lua),
---             with a character picker in the banner; movable.
+--             Gold strips above the list when this mailbox can fill someone's standing order (Fill).
+--   snapshot: anywhere else; a character's mailbox (or all of them) as last seen; tick + amounts → Order
+--             (standing order for the logged-in character); movable.
+-- Orders tab: every open standing order with progress, who holds the items, cancel.
 local W = CF:RegisterModule("Window")
 local Utils, Kit = CF.Utils, CF.Kit
 local C = Kit.C
 local L = CF.L
 
-local WIDTH, HEIGHT = 390, 548
-local BANNER_H = 56
-local ROW_H, ROWS = 24, 13
-local LIST_TOP = -(BANNER_H + 68)
+local WIDTH = 390
+local BANNER_H, TABS_H = 56, 30
+local TOP = BANNER_H + TABS_H
+local ROW_H, MAX_ROWS = 24, 13
+local LIST_TOP = -(TOP + 68)
+local STRIP_H, MAX_STRIPS = 30, 2
 local FOOTER_H = 96
+local HEIGHT = -LIST_TOP + MAX_ROWS * ROW_H + 10 + FOOTER_H
+local ORDER_ROW_H = 44
 
 local win
 local infoTicker
 local toggle, UpdateToggle -- the "Courier" button on Blizzard's mail frame (SetUpBlizzard)
 local rows = {}
-local offset = 0
+local orderRows = {}
+local strips = {}
+local offset, orderOffset = 0, 0
+local rowsShown = MAX_ROWS
 local visible = {}         -- filtered groups
 local src                  -- the data shown: CF.Inbox (live) or a snapshot view
-W.selected = {}            -- [itemID] = units to send (live mode)
-W.viewChar = nil           -- whose snapshot is shown away from a mailbox
+W.selected = {}            -- [itemID] = units to send (live)
+W.orderSel = {}            -- [itemID] = units to order (snapshot)
+W.viewChar = nil           -- whose snapshot is shown away from a mailbox (or CF.Snapshot.ALL)
+W.tab = "items"
 
 local function Live() return CF.Inbox.isOpen end
+local function Sel() return Live() and W.selected or W.orderSel end
 
 -- Data for this refresh: the live inbox, or the chosen character's snapshot (days recomputed from now).
 local function Resolve()
@@ -34,7 +47,7 @@ local function Resolve()
         return src
     end
     local list = CF.Snapshot:List()
-    local valid = false
+    local valid = W.viewChar == CF.Snapshot.ALL and #list > 0
     for _, s in ipairs(list) do if s.name == W.viewChar then valid = true end end
     if not valid then
         W.viewChar = nil
@@ -53,8 +66,13 @@ local function Ago(at)
     return string.format(L["AGO_DAYS"], math.floor(s / 86400))
 end
 
+-- Snapshot of the logged-in character's own mailbox: nothing to order from there.
+local function OwnSnapshot()
+    return src ~= nil and not src.isAll and Utils.SameName(src.owner, CF.me)
+end
+
 ---------------------------------------------------------------------------------------------------
--- Filtering and refresh
+-- Items page: filtering and refresh
 ---------------------------------------------------------------------------------------------------
 local function CategoryLabel(key) return L["CAT_" .. key] end
 
@@ -67,11 +85,11 @@ local function Filter()
         local okText = (text == "") or (g.name:lower():find(text, 1, true) ~= nil)
         if okCat and okText then visible[#visible + 1] = g end
     end
-    local maxOffset = math.max(0, #visible - ROWS)
+    local maxOffset = math.max(0, #visible - rowsShown)
     if offset > maxOffset then offset = maxOffset end
 end
 
--- Drop selections for items that left the mailbox; clamp amounts to what's there.
+-- Live: drop selections for items that left the mailbox; clamp amounts to what's there.
 local function CleanSelection()
     for id, qty in pairs(W.selected) do
         local g = CF.Inbox.byID[id]
@@ -83,9 +101,13 @@ local function CleanSelection()
     end
 end
 
+local function Selectable()
+    return Live() or (src ~= nil and not OwnSnapshot())
+end
+
 local function PaintRow(row)
     local g = row.group
-    local sel = Live() and g and W.selected[g.itemID]
+    local sel = g and Selectable() and Sel()[g.itemID]
     local urgent = g and g.urgent > 0
     if sel then
         row.bg:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
@@ -100,17 +122,17 @@ local function PaintRow(row)
 end
 
 local function UpdateRows()
-    local live = Live()
+    local selectable = Selectable()
     for i, row in ipairs(rows) do
-        local g = visible[offset + i]
-        row.group = g
+        local g = (i <= rowsShown) and visible[offset + i] or nil
+        row.group = g or false
         if g then
             row.icon:SetTexture(g.icon)
             row.name:SetText(g.name)
             row.name:SetTextColor(Utils.QualityColor(g.quality))
             row.count:SetText(string.format(L["ROW_COUNT"], g.count))
-            local sel = live and W.selected[g.itemID]
-            row.check:SetShown(live)
+            local sel = selectable and Sel()[g.itemID]
+            row.check:SetShown(selectable)
             row.check:SetChecked(sel ~= nil and sel ~= false)
             if sel then
                 row.qty:Show()
@@ -119,7 +141,7 @@ local function UpdateRows()
                 row.qty:Hide()
             end
             row.icon:ClearAllPoints()
-            row.icon:SetPoint("LEFT", row, "LEFT", live and 26 or 8, 0)
+            row.icon:SetPoint("LEFT", row, "LEFT", selectable and 26 or 8, 0)
             if g.urgent > 0 then
                 row.days:SetText(string.format(L["ROW_EXPIRING"], g.urgent, math.max(0, math.floor(g.minDays or 0))))
                 row.days:Show()
@@ -135,10 +157,10 @@ local function UpdateRows()
     -- Scroll bar
     local total = #visible
     local sb = win.scrollBar
-    if total > ROWS then
-        local track = ROWS * ROW_H
-        local h = math.max(20, track * ROWS / total)
-        local y = (track - h) * offset / (total - ROWS)
+    if total > rowsShown then
+        local track = rowsShown * ROW_H
+        local h = math.max(20, track * rowsShown / total)
+        local y = (track - h) * offset / (total - rowsShown)
         sb.thumb:SetHeight(h)
         sb.thumb:ClearAllPoints()
         sb.thumb:SetPoint("TOP", sb, "TOP", 0, -y)
@@ -149,7 +171,7 @@ local function UpdateRows()
     local empty
     if not src then
         empty = L["NO_SNAPSHOT"]
-    elseif live and not CF.Inbox.scanned then
+    elseif Live() and not CF.Inbox.scanned then
         empty = L["LOADING"]
     elseif #src.groups == 0 then
         empty = L["EMPTY"]
@@ -158,6 +180,45 @@ local function UpdateRows()
     end
     win.empty:SetText(empty or "")
     win.empty:SetShown(empty ~= nil)
+end
+
+-- Standing-order strips (live): one per requester this mailbox can help, above the list; the list shrinks.
+local function UpdateStrips()
+    local here = Live() and CF.Orders:ForHere() or {}
+    local n = math.min(#here, MAX_STRIPS)
+    for i = 1, MAX_STRIPS do
+        local s = strips[i]
+        local r = here[i]
+        s.req = r or false
+        if r and i <= n then
+            s.text:SetText(string.format(L["ORDER_STRIP"], r.requester, CF.Orders:Describe(r)))
+            s:Show()
+        else
+            s:Hide()
+        end
+    end
+    local top = LIST_TOP - n * STRIP_H
+    rowsShown = MAX_ROWS - math.ceil(n * STRIP_H / ROW_H)
+    for i, row in ipairs(rows) do
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", win, "TOPLEFT", 10, top - (i - 1) * ROW_H)
+        row:SetPoint("RIGHT", win, "RIGHT", -20, 0)
+    end
+    win.scrollBar:ClearAllPoints()
+    win.scrollBar:SetPoint("TOPRIGHT", win, "TOPRIGHT", -7, top)
+    win.scrollBar:SetHeight(rowsShown * ROW_H)
+end
+
+-- Fill: tick what the requester still needs (up to what's here) and address the mail.
+local function Fill(r)
+    W.selected = {}
+    for _, it in ipairs(r.items) do
+        local n = math.min(it.remaining, it.here)
+        if n > 0 then W.selected[it.order.itemID] = n end
+    end
+    win.to:SetText(r.requester)
+    win.to:UpdatePlaceholder()
+    W:Refresh()
 end
 
 -- Top line: expiring items, skipped COD/GM mail, mail not loaded yet (the server sends more about once a minute).
@@ -181,37 +242,47 @@ local function UpdateInfo()
 end
 
 local function UpdateBanner()
-    -- The info line takes the rest of the header row: after "All" (live) or after the character picker (snapshot).
     win.info:ClearAllPoints()
-    win.info:SetPoint("TOPRIGHT", -14, -BANNER_H - 46)
+    win.info:SetPoint("TOPRIGHT", -14, -TOP - 46)
     win.info:SetPoint("LEFT", Live() and win.allLabel or win.charPick, "RIGHT", 10, 0)
     if Live() then
         win.subtitle:SetText(string.format(L["SUB_LIVE"], CF.me or "?"))
         win.charPick:Hide()
     else
-        if src then
+        if src and src.isAll then
+            win.subtitle:SetText(string.format(L["SUB_ALL"], src.mailboxes, Ago(src.at)))
+        elseif src then
             win.subtitle:SetText(string.format(L["SUB_SNAPSHOT"], Ago(src.at)))
         else
             win.subtitle:SetText(L["SUB_NONE"])
         end
         win.charPick:Refresh()
-        win.charPick:SetShown(src ~= nil)
+        win.charPick:SetShown(src ~= nil and W.tab == "items")
     end
 end
 
+-- Footer. Live items: recipient, summary, Send. Snapshot items: note + Order. Orders tab: note.
 local function UpdateFooter()
     UpdateInfo()
     local live = Live()
-    win.liveFooter:SetShown(live)
-    win.note:SetShown(not live)
+    local orders = W.tab == "orders"
+    win.liveFooter:SetShown(live and not orders)
+    win.note:SetShown(orders or not live)
+    win.orderBtn:SetShown(not live and not orders and src ~= nil)
+    win.note:SetPoint("RIGHT", win.note:GetParent(), "RIGHT", win.orderBtn:IsShown() and -136 or -14, 0)
+    if orders then
+        win.note:SetText(L["ORDERS_NOTE"])
+        return
+    end
     if not live then
-        if src and Utils.SameName(src.owner, CF.me) then
-            win.note:SetText(L["NOTE_SNAPSHOT_ME"])
-        elseif src then
-            win.note:SetText(string.format(L["NOTE_SNAPSHOT_OTHER"], src.owner))
-        else
+        if not src then
             win.note:SetText(L["NOTE_NONE"])
+        elseif OwnSnapshot() then
+            win.note:SetText(string.format(L["ORDER_NOTE_OWN"], CF.me or "?"))
+        else
+            win.note:SetText(string.format(L["ORDER_NOTE"], CF.me or "?"))
         end
+        win.orderBtn:SetActive(next(W.orderSel) ~= nil and not OwnSnapshot())
         return
     end
     local job = CF.Dispatcher.job
@@ -245,10 +316,72 @@ local function UpdateFooter()
     win.send:SetActive(not plan.problem)
 end
 
+---------------------------------------------------------------------------------------------------
+-- Orders page
+---------------------------------------------------------------------------------------------------
+local ORDER_ROWS = 9
+
+local function UpdateOrders()
+    local list = CF.Orders:All()
+    local all = CF.Snapshot:View(CF.Snapshot.ALL)
+    local maxOffset = math.max(0, #list - ORDER_ROWS)
+    if orderOffset > maxOffset then orderOffset = maxOffset end
+    for i, row in ipairs(orderRows) do
+        local o = list[orderOffset + i]
+        row.order = o or false
+        if o then
+            row.icon:SetTexture(o.icon)
+            row.name:SetText(o.name)
+            row.name:SetTextColor(Utils.QualityColor(o.quality))
+            row.forText:SetText(string.format(L["ORDER_FOR"], o.requester))
+            if o.done then
+                row.progress:SetText(L["ORDER_DONE_TAG"])
+                Kit.SetTextColor(row.progress, C.green)
+            else
+                row.progress:SetText(string.format("%d / %d", o.filled, o.qty))
+                Kit.SetTextColor(row.progress, C.goldText)
+            end
+            local holders = {}
+            local g = all and all.byID[o.itemID]
+            for name, n in pairs(g and g.owners or {}) do
+                if not Utils.SameName(name, o.requester) then
+                    holders[#holders + 1] = { name = name, n = n }
+                end
+            end
+            table.sort(holders, function(a, b) return a.n > b.n end)
+            local parts = {}
+            for _, h in ipairs(holders) do parts[#parts + 1] = string.format("%s ×%d", h.name, h.n) end
+            row.held:SetText(#parts > 0 and string.format(L["ORDER_HELD"], table.concat(parts, ", "))
+                or L["ORDER_HELD_NONE"])
+            row:SetAlpha(o.done and 0.6 or 1)
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    win.ordersEmpty:SetShown(#list == 0)
+    win.tabOrders.label:SetText(#CF.Orders:Open() > 0
+        and string.format(L["TAB_ORDERS_N"], #CF.Orders:Open()) or L["TAB_ORDERS"])
+end
+
+local function PaintTabs()
+    for key, tab in pairs({ items = win.tabItems, orders = win.tabOrders }) do
+        local active = W.tab == key
+        local c = active and C.selected or (tab.hover and C.hover or { 0, 0, 0, 0 })
+        tab.bg:SetColorTexture(c[1], c[2], c[3], c[4])
+        tab.bar:SetShown(active)
+        Kit.SetTextColor(tab.label, active and C.goldText or C.text)
+    end
+    win.itemsPage:SetShown(W.tab == "items")
+    win.ordersPage:SetShown(W.tab == "orders")
+end
+
 function W:Refresh()
     if not (win and win:IsShown()) then return end
     Resolve()
     if Live() then CleanSelection() end
+    PaintTabs()
+    UpdateStrips()
     Filter()
     UpdateRows()
     win.all:SetShown(Live())
@@ -256,17 +389,25 @@ function W:Refresh()
     win.search:UpdatePlaceholder()
     win.catButton:Refresh()
     UpdateBanner()
+    UpdateOrders()
     UpdateFooter()
+end
+
+function W:SelectTab(key)
+    W.tab = key
+    Kit.CloseList()
+    W:Refresh()
 end
 
 ---------------------------------------------------------------------------------------------------
 -- Building
 ---------------------------------------------------------------------------------------------------
 local function Select(g, on)
+    local sel = Sel()
     if on then
-        W.selected[g.itemID] = W.selected[g.itemID] or g.count
+        sel[g.itemID] = sel[g.itemID] or g.count
     else
-        W.selected[g.itemID] = nil
+        sel[g.itemID] = nil
     end
 end
 
@@ -276,6 +417,16 @@ local function RowOnEnter(row)
     GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
     if g.link then GameTooltip:SetHyperlink(g.link) else GameTooltip:SetText(g.name) end
     GameTooltip:AddLine(string.format(L["TIP_MAILS"], g.mails, g.stacks), 0.8, 0.8, 0.8)
+    -- All-characters view: who holds how many
+    if src and src.isAll and g.owners then
+        local owners = {}
+        for name, n in pairs(g.owners) do owners[#owners + 1] = { name = name, n = n } end
+        table.sort(owners, function(a, b) return a.n > b.n end)
+        GameTooltip:AddLine(" ")
+        for _, o in ipairs(owners) do
+            GameTooltip:AddDoubleLine(o.name, string.format(L["ROW_COUNT"], o.n), 1, 1, 1, 1, 0.82, 0.38)
+        end
+    end
     if g.urgent > 0 then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(string.format(L["TIP_EXPIRING_HEADER"], g.urgent), 1, 0.33, 0.33)
@@ -289,8 +440,10 @@ local function RowOnEnter(row)
                 GameTooltip:AddLine(string.format(L["TIP_MORE"], #list - 8), 0.7, 0.7, 0.7)
                 break
             end
-            GameTooltip:AddDoubleLine(string.format(L["TIP_MAIL_LINE"], tostring(e.subject or "?"),
-                tostring(e.sender or "?")), string.format(L["TIP_MAIL_RIGHT"], e.count,
+            local left = e.owner and (src and src.isAll)
+                and string.format(L["TIP_MAIL_LINE_ALL"], e.owner, tostring(e.subject or "?"))
+                or string.format(L["TIP_MAIL_LINE"], tostring(e.subject or "?"), tostring(e.sender or "?"))
+            GameTooltip:AddDoubleLine(left, string.format(L["TIP_MAIL_RIGHT"], e.count,
                 math.max(0, math.floor(e.days))), 1, 1, 1, 1, 0.33, 0.33)
         end
     elseif g.minDays then
@@ -299,11 +452,9 @@ local function RowOnEnter(row)
     GameTooltip:Show()
 end
 
-local function BuildRow(i)
-    local row = CreateFrame("Button", "CourierForeverRow" .. i, win)
+local function BuildRow(parent, i)
+    local row = CreateFrame("Button", "CourierForeverRow" .. i, parent)
     row:SetHeight(ROW_H)
-    row:SetPoint("TOPLEFT", win, "TOPLEFT", 10, LIST_TOP - (i - 1) * ROW_H)
-    row:SetPoint("RIGHT", win, "RIGHT", -20, 0)
     row.bg = row:CreateTexture(nil, "BACKGROUND")
     row.bg:SetAllPoints()
     row.bg:SetColorTexture(0, 0, 0, 0)
@@ -334,7 +485,8 @@ local function BuildRow(i)
         if not userInput or not row.group then return end
         local n = tonumber(self:GetText())
         if n and n > 0 then
-            W.selected[row.group.itemID] = math.min(n, row.group.count)
+            -- Sending is capped by what's in the mailbox; an order may ask for more than is there now.
+            Sel()[row.group.itemID] = Live() and math.min(n, row.group.count) or n
             UpdateFooter()
         end
     end)
@@ -356,8 +508,8 @@ local function BuildRow(i)
     row.name:SetWordWrap(false)
 
     row:SetScript("OnClick", function()
-        if row.group and Live() then
-            Select(row.group, W.selected[row.group.itemID] == nil)
+        if row.group and Selectable() then
+            Select(row.group, Sel()[row.group.itemID] == nil)
             W:Refresh()
         end
     end)
@@ -367,7 +519,7 @@ local function BuildRow(i)
 end
 
 local function SetOffset(n)
-    local maxOffset = math.max(0, #visible - ROWS)
+    local maxOffset = math.max(0, #visible - rowsShown)
     n = math.min(maxOffset, math.max(0, math.floor(n + 0.5)))
     if n ~= offset then
         offset = n
@@ -382,11 +534,9 @@ local function CursorY(frame)
 end
 
 -- Scroll bar: drag the thumb, or click the track to page up/down.
-local function BuildScrollBar()
-    local sb = CreateFrame("Button", "CourierForeverScrollBar", win)
+local function BuildScrollBar(parent)
+    local sb = CreateFrame("Button", "CourierForeverScrollBar", parent)
     sb:SetWidth(8)
-    sb:SetHeight(ROWS * ROW_H)
-    sb:SetPoint("TOPRIGHT", win, "TOPRIGHT", -7, LIST_TOP)
     Kit.Fill(sb, C.line)
     local thumb = CreateFrame("Button", "CourierForeverScrollThumb", sb)
     thumb:SetWidth(8)
@@ -403,7 +553,7 @@ local function BuildScrollBar()
         if not y or not self.drag then return end
         local range = sb:GetHeight() - self:GetHeight()
         if range <= 0 then return end
-        SetOffset(self.drag.offset + (self.drag.y - y) * (#visible - ROWS) / range)
+        SetOffset(self.drag.offset + (self.drag.y - y) * (#visible - rowsShown) / range)
     end
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
@@ -421,7 +571,7 @@ local function BuildScrollBar()
     sb:SetScript("OnMouseDown", function(self)
         local y, top = CursorY(self), thumb:GetTop()
         if not y or not top then return end
-        if y > top then SetOffset(offset - (ROWS - 1)) else SetOffset(offset + (ROWS - 1)) end
+        if y > top then SetOffset(offset - (rowsShown - 1)) else SetOffset(offset + (rowsShown - 1)) end
     end)
     sb.thumb = thumb
     return sb
@@ -449,7 +599,12 @@ end
 
 local function CharacterOptions()
     local list = {}
-    for _, s in ipairs(CF.Snapshot:List()) do
+    local snaps = CF.Snapshot:List()
+    if #snaps > 1 then
+        list[1] = { key = CF.Snapshot.ALL, label = string.format(L["ALL_CHARS_N"], #snaps), short = L["ALL_CHARS"],
+                    color = C.goldText }
+    end
+    for _, s in ipairs(snaps) do
         local c = s.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[s.class]
         list[#list + 1] = {
             key = s.name, label = s.name .. "  |cff888888" .. Ago(s.at) .. "|r", short = s.name,
@@ -462,6 +617,67 @@ end
 local function SaveBrowsePosition()
     local left, top = win:GetLeft(), win:GetTop()
     if left and top then CF.db.browsePos = { left, top } end
+end
+
+local function Tab(parent, key, text, x)
+    local tab = CreateFrame("Button", "CourierForeverTab_" .. key, parent)
+    tab:SetSize(120, TABS_H)
+    tab:SetPoint("BOTTOMLEFT", x, 0)
+    tab.bg = Kit.Fill(tab, { 0, 0, 0, 0 })
+    tab.bar = tab:CreateTexture(nil, "OVERLAY")
+    tab.bar:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+    tab.bar:SetPoint("BOTTOMLEFT", 6, 0)
+    tab.bar:SetPoint("BOTTOMRIGHT", -6, 0)
+    tab.bar:SetHeight(2)
+    tab.label = Kit.Text(tab, 13)
+    tab.label:SetPoint("CENTER")
+    tab.label:SetText(text)
+    tab:SetScript("OnEnter", function(self) self.hover = true; PaintTabs() end)
+    tab:SetScript("OnLeave", function(self) self.hover = false; PaintTabs() end)
+    tab:SetScript("OnClick", function() W:SelectTab(key) end)
+    return tab
+end
+
+local function BuildOrderRow(parent, i)
+    local row = CreateFrame("Frame", "CourierForeverOrderRow" .. i, parent)
+    row:SetHeight(ORDER_ROW_H)
+    row:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -10 - (i - 1) * (ORDER_ROW_H + 2))
+    row:SetPoint("RIGHT", parent, "RIGHT", -10, 0)
+    Kit.Fill(row, C.card)
+    Kit.Border(row, C.cardBorder)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(26, 26)
+    row.icon:SetPoint("LEFT", 8, 0)
+    row.name = Kit.Text(row, 12)
+    row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 2)
+    row.forText = Kit.Text(row, 11, C.muted)
+    row.forText:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
+    row.held = Kit.Text(row, 10, C.muted)
+    row.held:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, -2)
+    row.held:SetPoint("RIGHT", row, "RIGHT", -96, 0)
+    row.held:SetWordWrap(false)
+    row.progress = Kit.Text(row, 13, C.goldText)
+    row.progress:SetPoint("RIGHT", row, "RIGHT", -36, 0)
+    row.progress:SetJustifyH("RIGHT")
+    row.cancel = Kit.Button(row, "", 22, function()
+        if row.order then CF.Orders:Cancel(row.order.id) end
+    end, "CourierForeverOrderRow" .. i .. "Cancel")
+    row.cancel:SetHeight(22)
+    row.cancel:SetPoint("RIGHT", -8, 0)
+    local x = Kit.Text(row.cancel, 13, C.goldText)
+    x:SetPoint("CENTER", 0, 1)
+    x:SetText("×")
+    Kit.Tooltip(row.cancel, L["ORDER_CANCEL_TIP"])
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function(self)
+        if self.order and self.order.link then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetHyperlink(self.order.link)
+            GameTooltip:Show()
+        end
+    end)
+    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    orderRows[i] = row
 end
 
 local function Build()
@@ -477,7 +693,7 @@ local function Build()
     Kit.Border(win, C.goldDim, "OVERLAY")
     table.insert(UISpecialFrames, "CourierForeverWindow") -- Esc closes it
 
-    -- Banner: logo, name, mode line; character picker (snapshot mode); close. Drag handle away from a mailbox.
+    -- Banner: logo, name, mode line, close. Drag handle away from a mailbox.
     local banner = CreateFrame("Frame", nil, win)
     banner:SetPoint("TOPLEFT", 1, -1)
     banner:SetPoint("TOPRIGHT", -1, -1)
@@ -491,7 +707,6 @@ local function Build()
         if not Live() then SaveBrowsePosition() end
     end)
     win.banner = banner
-
     local logo = banner:CreateTexture(nil, "ARTWORK")
     logo:SetSize(40, 40)
     logo:SetPoint("LEFT", 10, 0)
@@ -501,7 +716,6 @@ local function Build()
     title:SetText(L["ADDON_TITLE"])
     win.subtitle = Kit.Text(banner, 11, C.muted)
     win.subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 1, -3)
-
     local close = CreateFrame("Button", "CourierForeverClose", banner, "UIPanelCloseButtonNoScripts")
     close:SetPoint("TOPRIGHT", -4, -4)
     close:SetScript("OnClick", function()
@@ -509,11 +723,23 @@ local function Build()
         if Live() then CF.db.autoOpen = false end -- closed by the player at a mailbox: stays closed next time
     end)
 
-    Kit.FadeLine(win, -BANNER_H - 1, C.gold)
+    -- Tab bar (Bulwark's style): Items | Orders
+    local tabBar = CreateFrame("Frame", nil, win)
+    tabBar:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, 0)
+    tabBar:SetPoint("TOPRIGHT", banner, "BOTTOMRIGHT", 0, 0)
+    tabBar:SetHeight(TABS_H)
+    Kit.Fill(tabBar, C.panel)
+    Kit.FadeLine(tabBar, 0, C.gold)
+    Kit.HLine(tabBar, -TABS_H + 1, C.line)
+    win.tabItems = Tab(tabBar, "items", L["TAB_ITEMS"], 8)
+    win.tabOrders = Tab(tabBar, "orders", L["TAB_ORDERS"], 130)
 
-    -- Toolbar: search, category
-    win.search = Kit.EditBox(win, 196, "CourierForeverSearch", L["SEARCH"], true)
-    win.search:SetPoint("TOPLEFT", 12, -BANNER_H - 12)
+    -- Items page
+    local items = CreateFrame("Frame", nil, win)
+    items:SetAllPoints()
+    win.itemsPage = items
+    win.search = Kit.EditBox(items, 196, "CourierForeverSearch", L["SEARCH"], true)
+    win.search:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -TOP - 12)
     win.search:HookScript("OnTextChanged", function()
         offset = 0
         W:Refresh()
@@ -522,49 +748,84 @@ local function Build()
         offset = 0
         W:Refresh()
     end
-    win.catButton = Kit.Dropdown(win, 156, CategoryOptions, function() return CF.db.category or "ALL" end,
+    win.catButton = Kit.Dropdown(items, 156, CategoryOptions, function() return CF.db.category or "ALL" end,
         function(key)
             CF.db.category = key
             offset = 0
             W:Refresh()
         end, "CourierForeverCategory")
-    win.catButton:SetPoint("TOPRIGHT", -12, -BANNER_H - 11)
+    win.catButton:SetPoint("TOPRIGHT", win, "TOPRIGHT", -12, -TOP - 11)
 
-    -- Header row: select all, info
-    win.all = Kit.Check(win, "CourierForeverSelectAll", function(on)
+    win.all = Kit.Check(items, "CourierForeverSelectAll", function(on)
         for _, g in ipairs(visible) do Select(g, on) end
         W:Refresh()
     end)
-    win.all:SetPoint("TOPLEFT", 16, -BANNER_H - 44)
+    win.all:SetPoint("TOPLEFT", win, "TOPLEFT", 16, -TOP - 44)
     Kit.Tooltip(win.all, L["SELECT_ALL"], L["SELECT_ALL_TIP"])
-    win.allLabel = Kit.Text(win, 11, C.muted)
+    win.allLabel = Kit.Text(items, 11, C.muted)
     win.allLabel:SetPoint("LEFT", win.all, "RIGHT", 6, 0)
     win.allLabel:SetText(L["SELECT_ALL"])
-    -- Snapshot mode: whose mailbox, in the header row (the live mode's "All" row) [in-game 2026-12-05: in the banner
-    -- it collided with the title and the close button].
-    win.charPick = Kit.Dropdown(win, 196, CharacterOptions, function() return W.viewChar end, function(key)
+    -- Snapshot mode: whose mailbox, in the header row [in-game 2026-12-05: in the banner it collided with the title]
+    win.charPick = Kit.Dropdown(items, 196, CharacterOptions, function() return W.viewChar end, function(key)
         W.viewChar = key
         offset = 0
         W:Refresh()
     end, "CourierForeverCharacter", 240)
     win.charPick:SetHeight(22)
-    win.charPick:SetPoint("TOPLEFT", 12, -BANNER_H - 41)
+    win.charPick:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -TOP - 41)
     win.charPick:Hide()
-
-    win.info = Kit.Text(win, 11, C.muted)
-    win.info:SetPoint("TOPRIGHT", -14, -BANNER_H - 46)
+    win.info = Kit.Text(items, 11, C.muted)
     win.info:SetJustifyH("RIGHT")
     win.info:SetWordWrap(false)
-    Kit.HLine(win, LIST_TOP + 2, C.line, 10)
+    Kit.HLine(items, LIST_TOP + 2, C.line, 10)
 
-    for i = 1, ROWS do BuildRow(i) end
-    win.empty = Kit.Text(win, 12, C.muted)
+    -- Standing-order strips (live)
+    for i = 1, MAX_STRIPS do
+        local s = CreateFrame("Frame", "CourierForeverOrderStrip" .. i, items)
+        s:SetHeight(STRIP_H - 4)
+        s:SetPoint("TOPLEFT", win, "TOPLEFT", 10, LIST_TOP - 2 - (i - 1) * STRIP_H)
+        s:SetPoint("RIGHT", win, "RIGHT", -10, 0)
+        Kit.Fill(s, C.selected)
+        Kit.Border(s, C.goldDim)
+        s.text = Kit.Text(s, 11)
+        s.text:SetPoint("LEFT", 8, 0)
+        s.text:SetPoint("RIGHT", s, "RIGHT", -66, 0)
+        s.text:SetWordWrap(false)
+        s.fill = Kit.Button(s, L["FILL"], 54, function() if s.req then Fill(s.req) end end,
+            "CourierForeverOrderStrip" .. i .. "Fill")
+        s.fill:SetHeight(20)
+        s.fill:SetPoint("RIGHT", -4, 0)
+        Kit.Tooltip(s.fill, L["FILL"], L["FILL_TIP"])
+        s:Hide()
+        strips[i] = s
+    end
+
+    for i = 1, MAX_ROWS do BuildRow(items, i) end
+    win.empty = Kit.Text(items, 12, C.muted)
     win.empty:SetPoint("TOP", win, "TOP", 0, LIST_TOP - 24)
     win.empty:SetWidth(WIDTH - 60)
     win.empty:SetJustifyH("CENTER")
-    win.scrollBar = BuildScrollBar()
-    win:EnableMouseWheel(true)
-    win:SetScript("OnMouseWheel", function(_, delta) SetOffset(offset - delta * 3) end)
+    win.scrollBar = BuildScrollBar(items)
+    items:EnableMouseWheel(true)
+    items:SetScript("OnMouseWheel", function(_, delta) SetOffset(offset - delta * 3) end)
+
+    -- Orders page
+    local ordersPage = CreateFrame("Frame", nil, win)
+    ordersPage:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -TOP)
+    ordersPage:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, FOOTER_H)
+    win.ordersPage = ordersPage
+    for i = 1, ORDER_ROWS do BuildOrderRow(ordersPage, i) end
+    win.ordersEmpty = Kit.Text(ordersPage, 12, C.muted)
+    win.ordersEmpty:SetPoint("TOP", 0, -30)
+    win.ordersEmpty:SetWidth(WIDTH - 60)
+    win.ordersEmpty:SetJustifyH("CENTER")
+    win.ordersEmpty:SetText(L["ORDERS_EMPTY"])
+    ordersPage:EnableMouseWheel(true)
+    ordersPage:SetScript("OnMouseWheel", function(_, delta)
+        orderOffset = math.max(0, orderOffset - delta)
+        UpdateOrders()
+    end)
+    ordersPage:Hide()
 
     -- Footer panel
     local footer = CreateFrame("Frame", nil, win)
@@ -597,14 +858,12 @@ local function Build()
     win.toPick:SetHeight(22)
     win.toPick:SetPoint("LEFT", win.to, "RIGHT", 4, 0)
     Kit.Chevron(win.toPick, C.goldText):SetPoint("CENTER", 0, 0)
-
     win.summary = Kit.Text(lf, 11, C.muted)
     win.summary:SetPoint("TOPLEFT", 14, -44)
     win.summary:SetPoint("RIGHT", lf, "RIGHT", -136, 0)
     win.summary:SetJustifyV("TOP")
     win.summary:SetHeight(44)
     win.summary:SetSpacing(2)
-
     win.send = Kit.Button(lf, L["SEND"], 112, function()
         if CF.Dispatcher.job then
             CF.Dispatcher:Stop(L["STOP_USER"])
@@ -620,12 +879,33 @@ local function Build()
     win.send:SetHeight(28)
     win.send:SetPoint("BOTTOMRIGHT", -12, 12)
 
-    -- Snapshot footer: what this is and how to act on it
+    -- Note (snapshot / orders) and the Order button (snapshot)
     win.note = Kit.Text(footer, 12, C.muted)
     win.note:SetPoint("TOPLEFT", 14, -16)
     win.note:SetPoint("RIGHT", footer, "RIGHT", -14, 0)
     win.note:SetJustifyV("TOP")
     win.note:SetSpacing(3)
+    win.orderBtn = Kit.Button(footer, L["ORDER_BTN"], 112, function()
+        local placed = {}
+        local names = {}
+        for id, qty in pairs(W.orderSel) do
+            local g = src and src.byID[id]
+            if g then
+                CF.Orders:Add(g, qty)
+                placed[id] = qty
+                names[id] = g.name
+            end
+        end
+        W.orderSel = {}
+        local parts = {}
+        for id, n in pairs(placed) do parts[#parts + 1] = string.format("%s ×%d", names[id], n) end
+        table.sort(parts)
+        if #parts > 0 then CF:Print(L["ORDER_PLACED"], CF.me or "?", table.concat(parts, ", ")) end
+        W:SelectTab("orders")
+    end, "CourierForeverOrder")
+    win.orderBtn:SetHeight(28)
+    win.orderBtn:SetPoint("BOTTOMRIGHT", -12, 12)
+    win.orderBtn:Hide()
 
     win:SetScript("OnShow", function() UpdateToggle() end)
     win:SetScript("OnHide", function()
@@ -703,9 +983,12 @@ end
 function W:Show()
     if not win then Build() end
     Place()
-    if Live() and strtrim(win.to:GetText() or "") == "" then
-        win.to:SetText(CF.Roster:LastRecipient() or "")
-        win.to:UpdatePlaceholder()
+    if Live() then
+        W.tab = "items"
+        if strtrim(win.to:GetText() or "") == "" then
+            win.to:SetText(CF.Roster:LastRecipient() or "")
+            win.to:UpdatePlaceholder()
+        end
     end
     win:Show()
     W:Refresh()
@@ -740,6 +1023,7 @@ function W:OnInitialize()
     CF.Inbox:OnChange(function() W:Refresh() end)
     CF.Inbox:OnClosed(function() W:Hide() end)
     CF.Dispatcher:OnChange(function() W:Refresh() end)
+    CF.Orders:OnChange(function() W:Refresh() end)
     CF:AddCommand("", function() W:Toggle() end)
     CF:AddCommand("auto", function(rest)
         rest = strtrim(rest or ""):lower()

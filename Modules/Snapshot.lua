@@ -41,27 +41,29 @@ function Snap:List()
     return list
 end
 
--- A read-only view shaped like CF.Inbox (groups, byID, skipped, shown, total, urgentItems), days counted from now.
--- Mail whose expiry has passed is gone from the real mailbox (returned or deleted), so it's dropped here too.
-function Snap:View(name)
-    local s = (CF.db.snapshots[CF.realm or CF.Utils.Realm()] or {})[name]
-    if not s then return nil end
-    local now = time()
-    local view = {
-        owner = name, at = s.at, isOpen = false, isSnapshot = true,
-        groups = {}, byID = {}, skipped = s.skipped or 0, shown = s.shown or 0, total = s.total or 0, urgentItems = 0,
-    }
+Snap.ALL = "*ALL" -- View key: every character's snapshot combined
+
+-- Adds one character's snapshot to a view (groups merged by item; g.owners[name] = units that character holds).
+local function AddToView(view, name, s, now)
+    view.skipped = view.skipped + (s.skipped or 0)
+    view.shown = view.shown + (s.shown or 0)
+    view.total = view.total + (s.total or 0)
+    if not view.at or (s.at or 0) < view.at then view.at = s.at end -- the oldest snapshot in the view
     for _, sg in ipairs(s.groups or {}) do
-        local g = {
-            itemID = sg.id, name = sg.name, link = sg.link, icon = sg.icon, quality = sg.quality, category = sg.cat,
-            count = 0, stacks = 0, mails = 0, urgent = 0, entries = {},
-        }
+        local g = view.byID[sg.id]
+        if not g then
+            g = {
+                itemID = sg.id, name = sg.name, link = sg.link, icon = sg.icon, quality = sg.quality,
+                category = sg.cat, count = 0, stacks = 0, mails = 0, urgent = 0, entries = {}, owners = {},
+            }
+        end
         local seen = {}
         for _, e in ipairs(sg.e or {}) do
             local days = ((e.x or now) - now) / DAY
             if days >= 0 then
                 g.count = g.count + e.c
                 g.stacks = g.stacks + 1
+                g.owners[name] = (g.owners[name] or 0) + e.c
                 local mailKey = tostring(e.s) .. "|" .. tostring(e.j) .. "|" .. tostring(e.x)
                 if not seen[mailKey] then
                     seen[mailKey] = true
@@ -69,14 +71,41 @@ function Snap:View(name)
                 end
                 if not g.minDays or days < g.minDays then g.minDays = days end
                 if CF.Inbox:IsUrgent(days) then g.urgent = g.urgent + e.c end
-                g.entries[#g.entries + 1] = { count = e.c, days = days, sender = e.s, subject = e.j }
+                g.entries[#g.entries + 1] = { count = e.c, days = days, sender = e.s, subject = e.j, owner = name }
             end
         end
-        if g.count > 0 then
-            if g.urgent > 0 then view.urgentItems = view.urgentItems + 1 end
+        if g.count > 0 and not view.byID[sg.id] then
+            view.byID[sg.id] = g
             view.groups[#view.groups + 1] = g
-            view.byID[g.itemID] = g
         end
+    end
+end
+
+-- A read-only view shaped like CF.Inbox (groups, byID, skipped, shown, total, urgentItems), days counted from now.
+-- name = a character, or Snap.ALL for every character on this realm combined.
+-- Mail whose expiry has passed is gone from the real mailbox (returned or deleted), so it's dropped here too.
+function Snap:View(name)
+    local realm = CF.db.snapshots[CF.realm or CF.Utils.Realm()] or {}
+    local now = time()
+    local view = {
+        owner = name, isAll = name == Snap.ALL, isOpen = false, isSnapshot = true,
+        groups = {}, byID = {}, skipped = 0, shown = 0, total = 0, urgentItems = 0, mailboxes = 0,
+    }
+    if view.isAll then
+        for owner, s in pairs(realm) do
+            AddToView(view, owner, s, now)
+            view.mailboxes = view.mailboxes + 1
+        end
+        if view.mailboxes == 0 then return nil end
+    else
+        local s = realm[name]
+        if not s then return nil end
+        AddToView(view, name, s, now)
+        view.mailboxes = 1
+    end
+    table.sort(view.groups, function(a, b) return a.name < b.name end)
+    for _, g in ipairs(view.groups) do
+        if g.urgent > 0 then view.urgentItems = view.urgentItems + 1 end
     end
     return view
 end

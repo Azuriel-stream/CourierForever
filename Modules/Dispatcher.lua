@@ -20,6 +20,11 @@ local TRACE_MAX = 200      -- lines kept for /courier log
 D.job = nil
 D.lastResult = nil
 D.listeners = {}
+D.sentListeners = {}   -- fn(recipient, { [itemID] = units }) after each mail that went out (standing orders)
+
+function D:OnMailSent(fn)
+    table.insert(self.sentListeners, fn)
+end
 
 local ticker, frame
 
@@ -499,8 +504,16 @@ local function OnEvent(_, event, ...)
         job.wait = nil
         job.mailsSent = job.mailsSent + 1
         job.postagePaid = job.postagePaid + (w.price or 0)
-        for id, n in pairs(job.mail) do job.sent[id] = (job.sent[id] or 0) + n end
+        local sentNow = {}
+        for id, n in pairs(job.mail) do
+            job.sent[id] = (job.sent[id] or 0) + n
+            sentNow[id] = n
+        end
         job.mail = {}
+        for _, fn in ipairs(D.sentListeners) do
+            local ok, err = pcall(fn, job.recipient, sentNow)
+            if not ok then CF:Print("|cffFF4444Error:|r %s", tostring(err)) end
+        end
         job.phase = "take"
         Trace("MAIL_SEND_SUCCESS (mail %d)", job.mailsSent)
         CF.Roster:Remember(job.recipient)
