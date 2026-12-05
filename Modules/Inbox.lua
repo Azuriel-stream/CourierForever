@@ -96,6 +96,7 @@ function Inbox:Scan()
     table.sort(groups, function(a, b) return a.name < b.name end)
     self.groups, self.byID, self.skipped, self.urgentItems = groups, byID, skipped, urgentItems
     self.shown, self.total = shown or 0, total or shown or 0
+    self.scanned = true
 end
 
 -- MAIL_INBOX_UPDATE comes in bursts: rescan once, shortly after.
@@ -138,6 +139,7 @@ local function Closed()
     if not Inbox.isOpen then return end
     Inbox.isOpen = false
     Inbox.fetching = false
+    Inbox.scanned = false
     Inbox.groups, Inbox.byID, Inbox.skipped, Inbox.urgentItems = {}, {}, 0, 0
     Call(Inbox.closeListeners)
     Notify()

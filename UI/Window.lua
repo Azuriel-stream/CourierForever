@@ -1,94 +1,56 @@
 local ADDON_NAME, CF = ...
 
--- The Courier window: docked to the right of Blizzard's mail frame, which stays untouched.
+-- The Courier window, in Bulwark's look (UI/Kit.lua). Two modes:
+--   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); tick, pick, send.
+--   snapshot: anywhere else; read-only view of a character's mailbox as last seen (Modules/Snapshot.lua),
+--             with a character picker in the banner; movable.
 local W = CF:RegisterModule("Window")
-local Utils = CF.Utils
+local Utils, Kit = CF.Utils, CF.Kit
+local C = Kit.C
 local L = CF.L
 
-local WIDTH, HEIGHT = 360, 470
-local ROW_H, ROWS = 22, 13
-local LIST_TOP = -82
+local WIDTH, HEIGHT = 390, 548
+local BANNER_H = 56
+local ROW_H, ROWS = 24, 13
+local LIST_TOP = -(BANNER_H + 68)
+local FOOTER_H = 96
 
 local win
 local infoTicker
 local toggle, UpdateToggle -- the "Courier" button on Blizzard's mail frame (SetUpBlizzard)
 local rows = {}
 local offset = 0
-local visible = {}      -- filtered groups
-W.selected = {}         -- [itemID] = units to send
+local visible = {}         -- filtered groups
+local src                  -- the data shown: CF.Inbox (live) or a snapshot view
+W.selected = {}            -- [itemID] = units to send (live mode)
+W.viewChar = nil           -- whose snapshot is shown away from a mailbox
 
----------------------------------------------------------------------------------------------------
--- Small picker list (own buttons; Blizzard's dropdown menus crashed the client: kb/gotchas.md#menu-crash)
----------------------------------------------------------------------------------------------------
-local picker, catcher
-local PICK_ROWS = 14
+local function Live() return CF.Inbox.isOpen end
 
-local function ClosePicker()
-    if picker then picker:Hide() end
-    if catcher then catcher:Hide() end
+-- Data for this refresh: the live inbox, or the chosen character's snapshot (days recomputed from now).
+local function Resolve()
+    if Live() then
+        src = CF.Inbox
+        return src
+    end
+    local list = CF.Snapshot:List()
+    local valid = false
+    for _, s in ipairs(list) do if s.name == W.viewChar then valid = true end end
+    if not valid then
+        W.viewChar = nil
+        for _, s in ipairs(list) do if s.name == CF.me then W.viewChar = s.name end end
+        W.viewChar = W.viewChar or (list[1] and list[1].name)
+    end
+    src = W.viewChar and CF.Snapshot:View(W.viewChar) or nil
+    return src
 end
 
--- options = { { key =, label =, r =, g =, b = }, ... }; onPick(option)
-local function OpenPicker(owner, options, onPick, emptyText)
-    if not picker then
-        catcher = CreateFrame("Button", "CourierForeverPickerCatcher", UIParent)
-        catcher:SetAllPoints(UIParent)
-        catcher:SetFrameStrata("FULLSCREEN")
-        catcher:SetScript("OnClick", ClosePicker)
-        picker = CreateFrame("Frame", "CourierForeverPicker", UIParent, "BackdropTemplate")
-        picker:SetFrameStrata("FULLSCREEN_DIALOG")
-        picker:SetBackdrop({
-            bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 },
-        })
-        picker:SetBackdropColor(0.05, 0.05, 0.07, 0.95)
-        picker.buttons = {}
-        for i = 1, PICK_ROWS do
-            local b = CreateFrame("Button", nil, picker)
-            b:SetHeight(18)
-            b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 18)
-            b:SetPoint("RIGHT", -6, 0)
-            b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            b.text:SetPoint("LEFT", 4, 0)
-            b.text:SetPoint("RIGHT", -4, 0)
-            b.text:SetJustifyH("LEFT")
-            local hl = b:CreateTexture(nil, "HIGHLIGHT")
-            hl:SetAllPoints()
-            hl:SetColorTexture(1, 0.82, 0, 0.15)
-            picker.buttons[i] = b
-        end
-        picker.empty = picker:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        picker.empty:SetPoint("TOPLEFT", 10, -8)
-        picker.empty:SetPoint("RIGHT", -10, 0)
-        picker.empty:SetJustifyH("LEFT")
-    end
-    local n = math.min(#options, PICK_ROWS)
-    for i, b in ipairs(picker.buttons) do
-        local o = options[i]
-        if o and i <= n then
-            b.text:SetText(o.label)
-            b.text:SetTextColor(o.r or 1, o.g or 1, o.b or 1)
-            b:SetScript("OnClick", function()
-                ClosePicker()
-                onPick(o)
-            end)
-            b:Show()
-        else
-            b:Hide()
-        end
-    end
-    if n == 0 then
-        picker.empty:SetText(emptyText or "")
-        picker.empty:Show()
-    else
-        picker.empty:Hide()
-    end
-    picker:SetSize(math.max(owner:GetWidth(), 200), n == 0 and 44 or (12 + n * 18))
-    picker:ClearAllPoints()
-    picker:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
-    catcher:Show()
-    picker:Show()
+local function Ago(at)
+    local s = time() - (at or time())
+    if s < 90 then return L["AGO_NOW"] end
+    if s < 3600 then return string.format(L["AGO_MIN"], math.floor(s / 60)) end
+    if s < 86400 then return string.format(L["AGO_HOURS"], math.floor(s / 3600)) end
+    return string.format(L["AGO_DAYS"], math.floor(s / 86400))
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -97,10 +59,10 @@ end
 local function CategoryLabel(key) return L["CAT_" .. key] end
 
 local function Filter()
-    local text = win and strtrim(win.search:GetText() or ""):lower() or ""
+    local text = strtrim(win.search:GetText() or ""):lower()
     local cat = CF.db.category or "ALL"
     visible = {}
-    for _, g in ipairs(CF.Inbox.groups) do
+    for _, g in ipairs(src and src.groups or {}) do
         local okCat = (cat == "ALL") or (g.category == cat) or (cat == "EXPIRING" and g.urgent > 0)
         local okText = (text == "") or (g.name:lower():find(text, 1, true) ~= nil)
         if okCat and okText then visible[#visible + 1] = g end
@@ -121,7 +83,24 @@ local function CleanSelection()
     end
 end
 
+local function PaintRow(row)
+    local g = row.group
+    local sel = Live() and g and W.selected[g.itemID]
+    local urgent = g and g.urgent > 0
+    if sel then
+        row.bg:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
+    elseif urgent then
+        row.bg:SetColorTexture(C.redBg[1], C.redBg[2], C.redBg[3], C.redBg[4])
+    else
+        row.bg:SetColorTexture(0, 0, 0, 0)
+    end
+    row.marker:SetShown(sel or urgent)
+    local m = sel and C.gold or C.red
+    row.marker:SetColorTexture(m[1], m[2], m[3], 1)
+end
+
 local function UpdateRows()
+    local live = Live()
     for i, row in ipairs(rows) do
         local g = visible[offset + i]
         row.group = g
@@ -130,23 +109,24 @@ local function UpdateRows()
             row.name:SetText(g.name)
             row.name:SetTextColor(Utils.QualityColor(g.quality))
             row.count:SetText(string.format(L["ROW_COUNT"], g.count))
-            local sel = W.selected[g.itemID]
-            row.check:SetChecked(sel ~= nil)
+            local sel = live and W.selected[g.itemID]
+            row.check:SetShown(live)
+            row.check:SetChecked(sel ~= nil and sel ~= false)
             if sel then
                 row.qty:Show()
-                if not row.qty:HasFocus() then row.qty:SetText(tostring(sel)) end
+                if not row.qty.focused then row.qty:SetText(tostring(sel)) end
             else
                 row.qty:Hide()
             end
-            -- Expiring soon: red-tinted row + "15 in 2d" (units in mail that expires within the warning window)
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "LEFT", live and 26 or 8, 0)
             if g.urgent > 0 then
                 row.days:SetText(string.format(L["ROW_EXPIRING"], g.urgent, math.max(0, math.floor(g.minDays or 0))))
                 row.days:Show()
-                row.urgentBg:Show()
             else
                 row.days:Hide()
-                row.urgentBg:Hide()
             end
+            PaintRow(row)
             row:Show()
         else
             row:Hide()
@@ -166,77 +146,116 @@ local function UpdateRows()
     else
         sb:Hide()
     end
-    if not CF.Inbox.isOpen then
-        win.empty:SetText(L["LOADING"])
-        win.empty:Show()
-    elseif #CF.Inbox.groups == 0 then
-        win.empty:SetText(L["EMPTY"])
-        win.empty:Show()
+    local empty
+    if not src then
+        empty = L["NO_SNAPSHOT"]
+    elseif live and not CF.Inbox.scanned then
+        empty = L["LOADING"]
+    elseif #src.groups == 0 then
+        empty = L["EMPTY"]
     elseif total == 0 then
-        win.empty:SetText(L["EMPTY_FILTER"])
-        win.empty:Show()
-    else
-        win.empty:Hide()
+        empty = L["EMPTY_FILTER"]
     end
+    win.empty:SetText(empty or "")
+    win.empty:SetShown(empty ~= nil)
 end
 
 -- Top line: expiring items, skipped COD/GM mail, mail not loaded yet (the server sends more about once a minute).
 local function UpdateInfo()
-    local inbox = CF.Inbox
     local info = {}
-    if inbox.urgentItems > 0 then
-        info[#info + 1] = "|cffFF5555" .. string.format(L["INFO_EXPIRING"], inbox.urgentItems,
+    if src and src.urgentItems > 0 then
+        info[#info + 1] = "|cffFF5555" .. string.format(L["INFO_EXPIRING"], src.urgentItems,
             CF.db.expiryWarnDays or 3) .. "|r"
     end
-    if inbox.skipped > 0 then info[#info + 1] = string.format(L["SKIPPED"], inbox.skipped) end
-    local more = inbox.isOpen and inbox:MoreMailIn()
-    if more then
-        local when = (more == 0 or inbox.fetching) and L["MORE_NOW"] or string.format(L["MORE_IN"], more)
-        info[#info + 1] = string.format(L["MAILS_SHOWN"], inbox.shown, inbox.total, when)
+    if src and src.skipped > 0 then info[#info + 1] = string.format(L["SKIPPED"], src.skipped) end
+    if Live() then
+        local more = CF.Inbox:MoreMailIn()
+        if more then
+            local when = (more == 0 or CF.Inbox.fetching) and L["MORE_NOW"] or string.format(L["MORE_IN"], more)
+            info[#info + 1] = string.format(L["MAILS_SHOWN"], CF.Inbox.shown, CF.Inbox.total, when)
+        end
+    elseif src and src.total > src.shown then
+        info[#info + 1] = string.format(L["MAILS_SEEN"], src.shown, src.total)
     end
     win.info:SetText(table.concat(info, "  ·  "))
 end
 
+local function UpdateBanner()
+    -- The info line takes the rest of the header row: after "All" (live) or after the character picker (snapshot).
+    win.info:ClearAllPoints()
+    win.info:SetPoint("TOPRIGHT", -14, -BANNER_H - 46)
+    win.info:SetPoint("LEFT", Live() and win.allLabel or win.charPick, "RIGHT", 10, 0)
+    if Live() then
+        win.subtitle:SetText(string.format(L["SUB_LIVE"], CF.me or "?"))
+        win.charPick:Hide()
+    else
+        if src then
+            win.subtitle:SetText(string.format(L["SUB_SNAPSHOT"], Ago(src.at)))
+        else
+            win.subtitle:SetText(L["SUB_NONE"])
+        end
+        win.charPick:Refresh()
+        win.charPick:SetShown(src ~= nil)
+    end
+end
+
 local function UpdateFooter()
     UpdateInfo()
-
+    local live = Live()
+    win.liveFooter:SetShown(live)
+    win.note:SetShown(not live)
+    if not live then
+        if src and Utils.SameName(src.owner, CF.me) then
+            win.note:SetText(L["NOTE_SNAPSHOT_ME"])
+        elseif src then
+            win.note:SetText(string.format(L["NOTE_SNAPSHOT_OTHER"], src.owner))
+        else
+            win.note:SetText(L["NOTE_NONE"])
+        end
+        return
+    end
     local job = CF.Dispatcher.job
     if job then
         win.summary:SetText(job.status or "")
-        win.summary:SetTextColor(1, 0.82, 0)
-        win.send:SetText(L["STOP"])
-        win.send:Enable()
+        Kit.SetTextColor(win.summary, C.goldText)
+        win.send:SetLabel(L["STOP"])
+        win.send:SetActive(true)
         return
     end
-    win.send:SetText(L["SEND"])
+    win.send:SetLabel(L["SEND"])
     local plan = CF.Dispatcher:Plan(win.to:GetText(), W.selected)
     W.plan = plan
     if plan.count == 0 and CF.Dispatcher.lastResult then
         win.summary:SetText(CF.Dispatcher.lastResult)
-        win.summary:SetTextColor(1, 1, 1)
+        Kit.SetTextColor(win.summary, C.text)
     elseif plan.count == 0 then
         win.summary:SetText(L["SUMMARY_NONE"])
-        win.summary:SetTextColor(0.7, 0.7, 0.7)
+        Kit.SetTextColor(win.summary, C.muted)
     else
         local text = string.format(L["SUMMARY"], plan.count, plan.stacks, plan.mails, Utils.Money(plan.postage), plan.free)
         if plan.leftoverUnits > 0 then
             text = text .. " " .. string.format(L["SUMMARY_LEFTOVER"], plan.leftoverUnits)
         end
         if plan.problem then
-            text = text .. "\n|cffFF4444" .. plan.problem .. "|r"
+            text = text .. "\n|cffFF5555" .. plan.problem .. "|r"
         end
         win.summary:SetText(text)
-        win.summary:SetTextColor(1, 1, 1)
+        Kit.SetTextColor(win.summary, C.text)
     end
-    if plan.problem then win.send:Disable() else win.send:Enable() end
+    win.send:SetActive(not plan.problem)
 end
 
 function W:Refresh()
     if not (win and win:IsShown()) then return end
-    CleanSelection()
+    Resolve()
+    if Live() then CleanSelection() end
     Filter()
     UpdateRows()
-    win.catButton:SetText(CategoryLabel(CF.db.category or "ALL"))
+    win.all:SetShown(Live())
+    win.allLabel:SetShown(Live())
+    win.search:UpdatePlaceholder()
+    win.catButton:Refresh()
+    UpdateBanner()
     UpdateFooter()
 end
 
@@ -284,34 +303,34 @@ local function BuildRow(i)
     local row = CreateFrame("Button", "CourierForeverRow" .. i, win)
     row:SetHeight(ROW_H)
     row:SetPoint("TOPLEFT", win, "TOPLEFT", 10, LIST_TOP - (i - 1) * ROW_H)
-    row:SetPoint("RIGHT", win, "RIGHT", -16, 0)
-    local hl = row:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.08)
-    row.urgentBg = row:CreateTexture(nil, "BACKGROUND")
-    row.urgentBg:SetAllPoints()
-    row.urgentBg:SetColorTexture(0.85, 0.1, 0.1, 0.22)
-    row.urgentBg:Hide()
+    row:SetPoint("RIGHT", win, "RIGHT", -20, 0)
+    row.bg = row:CreateTexture(nil, "BACKGROUND")
+    row.bg:SetAllPoints()
+    row.bg:SetColorTexture(0, 0, 0, 0)
+    Kit.Fill(row, C.hover, "HIGHLIGHT")
+    row.marker = row:CreateTexture(nil, "ARTWORK")
+    row.marker:SetPoint("TOPLEFT")
+    row.marker:SetPoint("BOTTOMLEFT")
+    row.marker:SetWidth(2)
 
-    row.check = CreateFrame("CheckButton", "CourierForeverRow" .. i .. "Check", row, "UICheckButtonTemplate")
-    row.check:SetSize(22, 22)
-    row.check:SetPoint("LEFT", 0, 0)
-    row.check:SetScript("OnClick", function(self)
-        if row.group then Select(row.group, self:GetChecked()) end
+    row.check = Kit.Check(row, "CourierForeverRow" .. i .. "Check", function(on)
+        if row.group then Select(row.group, on) end
         W:Refresh()
     end)
+    row.check:SetPoint("LEFT", 6, 0)
 
     row.icon = row:CreateTexture(nil, "ARTWORK")
     row.icon:SetSize(18, 18)
-    row.icon:SetPoint("LEFT", row.check, "RIGHT", 2, 0)
+    row.icon:SetPoint("LEFT", 26, 0)
 
-    row.qty = CreateFrame("EditBox", "CourierForeverRow" .. i .. "Qty", row, "InputBoxTemplate")
-    row.qty:SetSize(40, 18)
+    row.qty = Kit.EditBox(row, 46, "CourierForeverRow" .. i .. "Qty")
+    row.qty:SetHeight(18)
+    row.qty:SetTextInsets(6, 6, 0, 0)
     row.qty:SetPoint("RIGHT", row, "RIGHT", -2, 0)
-    row.qty:SetAutoFocus(false)
     row.qty:SetNumeric(true)
     row.qty:SetMaxLetters(5)
-    row.qty:SetScript("OnTextChanged", function(self, userInput)
+    row.qty:SetJustifyH("RIGHT")
+    row.qty:HookScript("OnTextChanged", function(self, userInput)
         if not userInput or not row.group then return end
         local n = tonumber(self:GetText())
         if n and n > 0 then
@@ -319,32 +338,25 @@ local function BuildRow(i)
             UpdateFooter()
         end
     end)
-    row.qty:SetScript("OnEditFocusLost", function() W:Refresh() end)
-    row.qty:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    row.qty:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(L["TIP_QTY"], 1, 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    row.qty:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row.qty:HookScript("OnEditFocusLost", function() W:Refresh() end)
+    Kit.Tooltip(row.qty, L["TIP_QTY_TITLE"], L["TIP_QTY"])
 
-    row.count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.count:SetPoint("RIGHT", row, "RIGHT", -50, 0)
-    row.count:SetWidth(44)
+    row.count = Kit.Text(row, 11, C.muted)
+    row.count:SetPoint("RIGHT", row, "RIGHT", -54, 0)
+    row.count:SetWidth(48)
     row.count:SetJustifyH("RIGHT")
 
-    row.days = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.days = Kit.Text(row, 11, C.red)
     row.days:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
-    row.days:SetTextColor(1, 0.27, 0.27)
+    row.days:SetJustifyH("RIGHT")
 
-    row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    row.name:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+    row.name = Kit.Text(row, 12)
+    row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
     row.name:SetPoint("RIGHT", row.days, "LEFT", -4, 0)
-    row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
 
     row:SetScript("OnClick", function()
-        if row.group then
+        if row.group and Live() then
             Select(row.group, W.selected[row.group.itemID] == nil)
             W:Refresh()
         end
@@ -363,10 +375,6 @@ local function SetOffset(n)
     end
 end
 
-local function Scroll(delta)
-    SetOffset(offset - delta * 3)
-end
-
 local function CursorY(frame)
     local _, y = GetCursorPosition()
     if type(y) ~= "number" then return nil end
@@ -376,22 +384,20 @@ end
 -- Scroll bar: drag the thumb, or click the track to page up/down.
 local function BuildScrollBar()
     local sb = CreateFrame("Button", "CourierForeverScrollBar", win)
-    sb:SetWidth(10)
+    sb:SetWidth(8)
     sb:SetHeight(ROWS * ROW_H)
-    sb:SetPoint("TOPRIGHT", win, "TOPRIGHT", -6, LIST_TOP)
-    local bg = sb:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(1, 1, 1, 0.06)
-
+    sb:SetPoint("TOPRIGHT", win, "TOPRIGHT", -7, LIST_TOP)
+    Kit.Fill(sb, C.line)
     local thumb = CreateFrame("Button", "CourierForeverScrollThumb", sb)
-    thumb:SetWidth(10)
+    thumb:SetWidth(8)
     thumb.tex = thumb:CreateTexture(nil, "ARTWORK")
-    thumb.tex:SetPoint("TOPLEFT", 2, 0)
-    thumb.tex:SetPoint("BOTTOMRIGHT", -2, 0)
-    thumb.tex:SetColorTexture(1, 0.82, 0, 0.5)
-    thumb:SetScript("OnEnter", function(self) self.tex:SetColorTexture(1, 0.82, 0, 0.9) end)
-    thumb:SetScript("OnLeave", function(self) self.tex:SetColorTexture(1, 0.82, 0, 0.5) end)
-
+    thumb.tex:SetPoint("TOPLEFT", 1, 0)
+    thumb.tex:SetPoint("BOTTOMRIGHT", -1, 0)
+    thumb.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
+    thumb:SetScript("OnEnter", function(self) self.tex:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1) end)
+    thumb:SetScript("OnLeave", function(self)
+        self.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
+    end)
     local function DragUpdate(self)
         local y = CursorY(self)
         if not y or not self.drag then return end
@@ -412,14 +418,12 @@ local function BuildScrollBar()
     end
     thumb:SetScript("OnMouseUp", StopDrag)
     thumb:SetScript("OnHide", StopDrag)
-
     sb:SetScript("OnMouseDown", function(self)
         local y, top = CursorY(self), thumb:GetTop()
         if not y or not top then return end
         if y > top then SetOffset(offset - (ROWS - 1)) else SetOffset(offset + (ROWS - 1)) end
     end)
     sb.thumb = thumb
-    sb.SetOffset = SetOffset -- for tests
     return sb
 end
 
@@ -428,8 +432,8 @@ local function RecipientOptions()
     for _, r in ipairs(CF.Roster:GetRecipients()) do
         local c = r.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[r.class]
         list[#list + 1] = {
-            key = r.name, label = r.own and r.name or (r.name .. "  |cff888888(typed)|r"),
-            r = c and c.r, g = c and c.g, b = c and c.b,
+            key = r.name, label = r.own and r.name or (r.name .. "  |cff888888" .. L["TYPED"] .. "|r"),
+            color = c and { c.r, c.g, c.b } or nil,
         }
     end
     return list
@@ -443,120 +447,165 @@ local function CategoryOptions()
     return list
 end
 
+local function CharacterOptions()
+    local list = {}
+    for _, s in ipairs(CF.Snapshot:List()) do
+        local c = s.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[s.class]
+        list[#list + 1] = {
+            key = s.name, label = s.name .. "  |cff888888" .. Ago(s.at) .. "|r", short = s.name,
+            color = c and { c.r, c.g, c.b } or nil,
+        }
+    end
+    return list
+end
+
+local function SaveBrowsePosition()
+    local left, top = win:GetLeft(), win:GetTop()
+    if left and top then CF.db.browsePos = { left, top } end
+end
+
 local function Build()
-    win = CreateFrame("Frame", "CourierForeverWindow", UIParent, "BasicFrameTemplateWithInset")
+    win = CreateFrame("Frame", "CourierForeverWindow", UIParent)
+    win:Hide()
     win:SetSize(WIDTH, HEIGHT)
     win:SetFrameStrata("HIGH")
-    win:EnableMouse(true)
-    win.TitleText:SetText(L["ADDON_TITLE"])
+    win:SetToplevel(true)
     win:SetClampedToScreen(true)
-    win:SetScript("OnHide", function()
-        ClosePicker()
-        if infoTicker then infoTicker:Cancel() end
-        infoTicker = nil
-        UpdateToggle()
-    end)
-    win:SetScript("OnShow", function() UpdateToggle() end)
-    -- Closing Courier with its own X counts as "keep it closed" (the Courier button brings it back)
-    if win.CloseButton then
-        win.CloseButton:HookScript("OnClick", function() CF.db.autoOpen = false end)
-    end
+    win:SetMovable(true)
+    win:EnableMouse(true)
+    Kit.Fill(win, C.bg)
+    Kit.Border(win, C.goldDim, "OVERLAY")
+    table.insert(UISpecialFrames, "CourierForeverWindow") -- Esc closes it
 
-    win.search = CreateFrame("EditBox", "CourierForeverSearch", win, "SearchBoxTemplate")
-    win.search:SetSize(190, 20)
-    win.search:SetPoint("TOPLEFT", 16, -32)
-    win.search:SetAutoFocus(false)
+    -- Banner: logo, name, mode line; character picker (snapshot mode); close. Drag handle away from a mailbox.
+    local banner = CreateFrame("Frame", nil, win)
+    banner:SetPoint("TOPLEFT", 1, -1)
+    banner:SetPoint("TOPRIGHT", -1, -1)
+    banner:SetHeight(BANNER_H)
+    Kit.Gradient(Kit.Fill(banner, C.bannerBot), "VERTICAL", C.bannerBot, C.bannerTop)
+    banner:EnableMouse(true)
+    banner:RegisterForDrag("LeftButton")
+    banner:SetScript("OnDragStart", function() if not Live() then win:StartMoving() end end)
+    banner:SetScript("OnDragStop", function()
+        win:StopMovingOrSizing()
+        if not Live() then SaveBrowsePosition() end
+    end)
+    win.banner = banner
+
+    local logo = banner:CreateTexture(nil, "ARTWORK")
+    logo:SetSize(40, 40)
+    logo:SetPoint("LEFT", 10, 0)
+    logo:SetTexture(Kit.MEDIA .. "icon")
+    local title = Kit.Text(banner, 20, C.goldText)
+    title:SetPoint("TOPLEFT", logo, "TOPRIGHT", 10, -3)
+    title:SetText(L["ADDON_TITLE"])
+    win.subtitle = Kit.Text(banner, 11, C.muted)
+    win.subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 1, -3)
+
+    local close = CreateFrame("Button", "CourierForeverClose", banner, "UIPanelCloseButtonNoScripts")
+    close:SetPoint("TOPRIGHT", -4, -4)
+    close:SetScript("OnClick", function()
+        win:Hide()
+        if Live() then CF.db.autoOpen = false end -- closed by the player at a mailbox: stays closed next time
+    end)
+
+    Kit.FadeLine(win, -BANNER_H - 1, C.gold)
+
+    -- Toolbar: search, category
+    win.search = Kit.EditBox(win, 196, "CourierForeverSearch", L["SEARCH"], true)
+    win.search:SetPoint("TOPLEFT", 12, -BANNER_H - 12)
     win.search:HookScript("OnTextChanged", function()
         offset = 0
         W:Refresh()
     end)
-
-    win.catButton = CreateFrame("Button", "CourierForeverCategory", win, "UIPanelButtonTemplate")
-    win.catButton:SetSize(130, 22)
-    win.catButton:SetPoint("TOPRIGHT", -12, -31)
-    win.catButton:SetScript("OnClick", function(self)
-        OpenPicker(self, CategoryOptions(), function(o)
-            CF.db.category = o.key
+    function win.search:OnCleared()
+        offset = 0
+        W:Refresh()
+    end
+    win.catButton = Kit.Dropdown(win, 156, CategoryOptions, function() return CF.db.category or "ALL" end,
+        function(key)
+            CF.db.category = key
             offset = 0
             W:Refresh()
-        end)
-    end)
+        end, "CourierForeverCategory")
+    win.catButton:SetPoint("TOPRIGHT", -12, -BANNER_H - 11)
 
-    win.all = CreateFrame("CheckButton", "CourierForeverSelectAll", win, "UICheckButtonTemplate")
-    win.all:SetSize(22, 22)
-    win.all:SetPoint("TOPLEFT", 10, -56)
-    win.all.label = win.all:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    win.all.label:SetPoint("LEFT", win.all, "RIGHT", 2, 0)
-    win.all.label:SetText(L["SELECT_ALL"])
-    win.all:SetScript("OnClick", function(self)
-        for _, g in ipairs(visible) do Select(g, self:GetChecked()) end
+    -- Header row: select all, info
+    win.all = Kit.Check(win, "CourierForeverSelectAll", function(on)
+        for _, g in ipairs(visible) do Select(g, on) end
         W:Refresh()
     end)
-    win.all:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(L["SELECT_ALL_TIP"], 1, 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    win.all:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    win.all:SetPoint("TOPLEFT", 16, -BANNER_H - 44)
+    Kit.Tooltip(win.all, L["SELECT_ALL"], L["SELECT_ALL_TIP"])
+    win.allLabel = Kit.Text(win, 11, C.muted)
+    win.allLabel:SetPoint("LEFT", win.all, "RIGHT", 6, 0)
+    win.allLabel:SetText(L["SELECT_ALL"])
+    -- Snapshot mode: whose mailbox, in the header row (the live mode's "All" row) [in-game 2026-12-05: in the banner
+    -- it collided with the title and the close button].
+    win.charPick = Kit.Dropdown(win, 196, CharacterOptions, function() return W.viewChar end, function(key)
+        W.viewChar = key
+        offset = 0
+        W:Refresh()
+    end, "CourierForeverCharacter", 240)
+    win.charPick:SetHeight(22)
+    win.charPick:SetPoint("TOPLEFT", 12, -BANNER_H - 41)
+    win.charPick:Hide()
 
-    win.info = win:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    win.info:SetPoint("LEFT", win.all.label, "RIGHT", 12, 0)
-    win.info:SetPoint("RIGHT", win, "RIGHT", -14, 0)
+    win.info = Kit.Text(win, 11, C.muted)
+    win.info:SetPoint("TOPRIGHT", -14, -BANNER_H - 46)
     win.info:SetJustifyH("RIGHT")
+    win.info:SetWordWrap(false)
+    Kit.HLine(win, LIST_TOP + 2, C.line, 10)
 
     for i = 1, ROWS do BuildRow(i) end
-
-    win.empty = win:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-    win.empty:SetPoint("TOP", win, "TOP", 0, LIST_TOP - 20)
-
+    win.empty = Kit.Text(win, 12, C.muted)
+    win.empty:SetPoint("TOP", win, "TOP", 0, LIST_TOP - 24)
+    win.empty:SetWidth(WIDTH - 60)
+    win.empty:SetJustifyH("CENTER")
     win.scrollBar = BuildScrollBar()
-
     win:EnableMouseWheel(true)
-    win:SetScript("OnMouseWheel", function(_, delta) Scroll(delta) end)
+    win:SetScript("OnMouseWheel", function(_, delta) SetOffset(offset - delta * 3) end)
 
-    -- Footer: recipient, summary, send
-    local footerTop = LIST_TOP - ROWS * ROW_H - 10
-    win.toLabel = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    win.toLabel:SetPoint("TOPLEFT", 16, footerTop - 4)
-    win.toLabel:SetText(L["TO"])
+    -- Footer panel
+    local footer = CreateFrame("Frame", nil, win)
+    footer:SetPoint("BOTTOMLEFT", 1, 1)
+    footer:SetPoint("BOTTOMRIGHT", -1, 1)
+    footer:SetHeight(FOOTER_H)
+    Kit.Fill(footer, C.panel)
+    Kit.HLine(footer, 0, C.line)
 
-    win.to = CreateFrame("EditBox", "CourierForeverTo", win, "InputBoxTemplate")
-    win.to:SetSize(200, 20)
-    win.to:SetPoint("LEFT", win.toLabel, "RIGHT", 10, 0)
-    win.to:SetAutoFocus(false)
+    -- Live footer: recipient, summary, send
+    local lf = CreateFrame("Frame", nil, footer)
+    lf:SetAllPoints()
+    win.liveFooter = lf
+    local toLabel = Kit.Text(lf, 12, C.goldText)
+    toLabel:SetPoint("TOPLEFT", 14, -16)
+    toLabel:SetText(L["TO"])
+    win.to = Kit.EditBox(lf, 232, "CourierForeverTo", L["TO_PLACEHOLDER"])
+    win.to:SetPoint("LEFT", toLabel, "RIGHT", 10, 0)
     win.to:SetMaxLetters(77)
-    win.to:SetScript("OnTextChanged", function() UpdateFooter() end)
-    win.to:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    win.to:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(L["TO_TIP"], 1, 1, 1, 1, true)
-        GameTooltip:Show()
-    end)
-    win.to:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-    win.toPick = CreateFrame("Button", "CourierForeverToPick", win, "UIPanelButtonTemplate")
-    win.toPick:SetSize(26, 22)
-    win.toPick:SetPoint("LEFT", win.to, "RIGHT", 4, 0)
-    win.toPick:SetText("v")
-    win.toPick:SetScript("OnClick", function()
-        OpenPicker(win.to, RecipientOptions(), function(o)
-            win.to:SetText(o.key)
+    win.to:HookScript("OnTextChanged", function() UpdateFooter() end)
+    Kit.Tooltip(win.to, L["TO"], L["TO_TIP"])
+    win.toPick = Kit.Button(lf, "", 26, function()
+        Kit.OpenList(win.to, RecipientOptions(), strtrim(win.to:GetText() or ""), function(key)
+            win.to:SetText(key)
             win.to:ClearFocus()
+            win.to:UpdatePlaceholder()
             UpdateFooter()
-        end, L["NO_RECIPIENTS"])
-    end)
+        end, 260, L["NO_RECIPIENTS"])
+    end, "CourierForeverToPick")
+    win.toPick:SetHeight(22)
+    win.toPick:SetPoint("LEFT", win.to, "RIGHT", 4, 0)
+    Kit.Chevron(win.toPick, C.goldText):SetPoint("CENTER", 0, 0)
 
-    win.summary = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    win.summary:SetPoint("TOPLEFT", 16, footerTop - 32)
-    win.summary:SetPoint("RIGHT", win, "RIGHT", -14, 0)
-    win.summary:SetJustifyH("LEFT")
+    win.summary = Kit.Text(lf, 11, C.muted)
+    win.summary:SetPoint("TOPLEFT", 14, -44)
+    win.summary:SetPoint("RIGHT", lf, "RIGHT", -136, 0)
     win.summary:SetJustifyV("TOP")
     win.summary:SetHeight(44)
+    win.summary:SetSpacing(2)
 
-    win.send = CreateFrame("Button", "CourierForeverSend", win, "UIPanelButtonTemplate")
-    win.send:SetSize(120, 24)
-    win.send:SetPoint("BOTTOMRIGHT", -12, 12)
-    win.send:SetScript("OnClick", function()
+    win.send = Kit.Button(lf, L["SEND"], 112, function()
         if CF.Dispatcher.job then
             CF.Dispatcher:Stop(L["STOP_USER"])
             return
@@ -567,25 +616,43 @@ local function Build()
             W.selected = {}
         end
         W:Refresh()
-    end)
+    end, "CourierForeverSend")
+    win.send:SetHeight(28)
+    win.send:SetPoint("BOTTOMRIGHT", -12, 12)
 
-    win:Hide()
+    -- Snapshot footer: what this is and how to act on it
+    win.note = Kit.Text(footer, 12, C.muted)
+    win.note:SetPoint("TOPLEFT", 14, -16)
+    win.note:SetPoint("RIGHT", footer, "RIGHT", -14, 0)
+    win.note:SetJustifyV("TOP")
+    win.note:SetSpacing(3)
+
+    win:SetScript("OnShow", function() UpdateToggle() end)
+    win:SetScript("OnHide", function()
+        Kit.CloseList()
+        if infoTicker then infoTicker:Cancel() end
+        infoTicker = nil
+        UpdateToggle()
+    end)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Show / hide
+-- Placement, show / hide
 ---------------------------------------------------------------------------------------------------
--- Dock next to Blizzard's mail frame, or next to an opened mail (Blizzard places OpenMailFrame 46 px right of
--- MailFrame, under Courier [in-game 2026-12-05]). Clamped to the screen so a narrow screen can't push it off.
-local function Dock()
+
+-- Live: dock next to Blizzard's mail frame, or next to an opened mail (Blizzard places OpenMailFrame 46 px right
+-- of MailFrame, under Courier [in-game 2026-12-05]). Snapshot: where the player last dragged it, else centered.
+local function Place()
     if not win then return end
     win:ClearAllPoints()
-    if OpenMailFrame and OpenMailFrame:IsShown() then
+    if Live() and OpenMailFrame and OpenMailFrame:IsShown() then
         win:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, 0)
-    elseif MailFrame then
+    elseif Live() and MailFrame then
         win:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, 0)
+    elseif CF.db.browsePos then
+        win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", CF.db.browsePos[1], CF.db.browsePos[2])
     else
-        win:SetPoint("CENTER")
+        win:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
     end
 end
 
@@ -594,14 +661,14 @@ function UpdateToggle()
     if W:IsShown() then toggle:LockHighlight() else toggle:UnlockHighlight() end
 end
 
--- Show/hide by the player (button, /courier, Courier's X): remembered for the next mailbox visit.
+-- Show/hide by the player. At a mailbox the choice is remembered for the next visit.
 function W:Toggle()
     if W:IsShown() then
         W:Hide()
-        CF.db.autoOpen = false
+        if Live() then CF.db.autoOpen = false end
     else
         W:Show()
-        CF.db.autoOpen = true
+        if Live() then CF.db.autoOpen = true end
     end
 end
 
@@ -612,8 +679,8 @@ local function SetUpBlizzard()
     if blizzardSetUp or not MailFrame then return end
     blizzardSetUp = true
     if OpenMailFrame and OpenMailFrame.HookScript then
-        OpenMailFrame:HookScript("OnShow", Dock)
-        OpenMailFrame:HookScript("OnHide", Dock)
+        OpenMailFrame:HookScript("OnShow", Place)
+        OpenMailFrame:HookScript("OnHide", Place)
     end
     toggle = CreateFrame("Button", "CourierForeverToggle", MailFrame, "UIPanelButtonTemplate")
     toggle:SetSize(90, 22)
@@ -635,13 +702,14 @@ end
 
 function W:Show()
     if not win then Build() end
-    Dock()
-    if strtrim(win.to:GetText() or "") == "" then
+    Place()
+    if Live() and strtrim(win.to:GetText() or "") == "" then
         win.to:SetText(CF.Roster:LastRecipient() or "")
+        win.to:UpdatePlaceholder()
     end
     win:Show()
     W:Refresh()
-    -- Once a second: the "more mail in Ns" countdown, and fetch the rest of the mail when the server allows.
+    -- Once a second: day counts / "seen N ago", the "more mail in Ns" countdown, and fetching the rest of the mail.
     if not infoTicker then
         infoTicker = C_Timer.NewTicker(1, function()
             CF.Inbox:FetchMoreIfAllowed()
@@ -663,10 +731,8 @@ function W:GetFrame() return win end
 local function OnEvent(_, event)
     if event == "MAIL_SHOW" then
         SetUpBlizzard()
-        if CF.db.autoOpen then W:Show() end
+        if CF.db.autoOpen or W:IsShown() then W:Show() end -- an open snapshot window turns live and docks
         UpdateToggle()
-    elseif event == "MAIL_CLOSED" then
-        W:Hide()
     end
 end
 
@@ -674,13 +740,7 @@ function W:OnInitialize()
     CF.Inbox:OnChange(function() W:Refresh() end)
     CF.Inbox:OnClosed(function() W:Hide() end)
     CF.Dispatcher:OnChange(function() W:Refresh() end)
-    CF:AddCommand("", function()
-        if not (MailFrame and MailFrame:IsShown()) then
-            CF:Print(L["NEED_MAILBOX"])
-        else
-            W:Toggle()
-        end
-    end)
+    CF:AddCommand("", function() W:Toggle() end)
     CF:AddCommand("auto", function(rest)
         rest = strtrim(rest or ""):lower()
         if rest == "on" then
@@ -697,6 +757,5 @@ end
 function W:OnEnable()
     local f = CreateFrame("Frame", "CF_WindowEvents")
     f:RegisterEvent("MAIL_SHOW")
-    f:RegisterEvent("MAIL_CLOSED")
     f:SetScript("OnEvent", OnEvent)
 end

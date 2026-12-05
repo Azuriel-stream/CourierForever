@@ -41,14 +41,19 @@ return function(_, t)
     w.env.CourierForeverSearch:SetText("ore")
     CF.Window:Refresh()
     t.ok(H.Row(w, H.TIN) and not H.Row(w, H.SILK), "search 'ore' shows Tin Ore only")
-    w.env.CourierForeverSearch:SetText("")
+    local clear = w.env.CourierForeverSearchClear
+    t.ok(clear and clear:IsShown(), "× shown while searching")
+    clear:Click()
+    t.eq(w.env.CourierForeverSearch:GetText(), "", "× empties the search")
+    t.ok(H.Row(w, H.SILK) and H.Row(w, H.TIN), "full list back")
+    t.ok(not clear:IsShown(), "× hidden when empty")
 
     -- Category
     w.env.CourierForeverCategory:Click()
-    local picker = w.env.CourierForeverPicker
+    local picker = CF.Kit.GetList()
     t.ok(picker and picker:IsShown(), "category list opens")
     local herbs
-    for _, b in ipairs(picker.buttons) do
+    for _, b in ipairs(picker.rows) do
         if b:IsShown() and b.text:GetText() == "Herbs" then herbs = b end
     end
     t.ok(herbs, "Herbs is in the category list")
@@ -63,7 +68,8 @@ return function(_, t)
     for _, r in ipairs(CF.Roster:GetRecipients()) do names[#names + 1] = r.name end
     t.eq(table.concat(names, ","), "Caelia Dawnstriker,Tailor Twin", "recipients: same-faction alts, sorted")
     w.env.CourierForeverToPick:Click()
-    picker.buttons[2]:Click()
+    t.ok(picker:IsShown(), "recipient list opens")
+    picker.rows[2]:Click()
     t.eq(w.env.CourierForeverTo:GetText(), "Tailor Twin", "picking a character fills To")
 
     -- Select all ticks every visible item at full amount

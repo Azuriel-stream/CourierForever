@@ -19,11 +19,18 @@ sends them, one mail after another, until the order is done.
 - **Your characters** appear in the recipient list after they log in once with Courier enabled (same realm and
   faction). Names you type are remembered after the first mail. Mail needs the **full name** (first name and surname).
 
+## Mailbox snapshots
+
+Every time a character opens a mailbox, Courier remembers what it held. Away from a mailbox, `/courier` or the
+minimap button opens the same window read-only: pick any of your characters in the banner to see what's waiting in
+their mail ("seen 2 h ago"), with the expiry days still counting down. Mail that has expired since is left out.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
-| **Courier** button (beside Blizzard's Inbox / Send Mail tabs) or `/courier` | show or hide the window; remembered for the next mailbox visit |
+| **Courier** button (beside Blizzard's Inbox / Send Mail tabs) or `/courier` | show or hide the window; at a mailbox the choice is remembered for the next visit |
+| minimap button, `/courier minimap on` / `off` | open Courier anywhere (snapshots); hide the button |
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
 
 When you open a mail, Courier moves beside it and moves back when the mail closes.

@@ -9,6 +9,9 @@ CF.DefaultConfig = {
     recipients = {},       -- [realm] = { [fullName] = true }: names typed by hand that a mail went to
     lastRecipient = {},    -- [realm .. "|" .. sender] = fullName
     lastTrace = {},        -- the last send, step by step (/courier log)
+    snapshots = {},        -- [realm] = { [fullName] = mailbox as last seen } (Modules/Snapshot.lua)
+    minimap = { angle = 200, hide = false },
+    browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it
 }
 
 -- Deep Copy Table Helper
