@@ -208,6 +208,8 @@ function H.Install(s, opts)
     env.SendMailFrame:Hide()
     env.MailFrameTab1 = s:CreateFrame("Button", "MailFrameTab1", env.MailFrame)
     env.MailFrameTab1:SetScript("OnClick", function() env.InboxFrame:Show(); env.SendMailFrame:Hide() end)
+    env.OpenMailFrame = s:CreateFrame("Frame", "OpenMailFrame")
+    env.OpenMailFrame:Hide()
     env.MailFrameTab2 = s:CreateFrame("Button", "MailFrameTab2", env.MailFrame)
     env.MailFrameTab2:SetScript("OnClick", function() env.InboxFrame:Hide(); env.SendMailFrame:Show() end)
     return m

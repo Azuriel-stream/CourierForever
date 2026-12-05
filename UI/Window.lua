@@ -11,6 +11,7 @@ local LIST_TOP = -82
 
 local win
 local infoTicker
+local toggle, UpdateToggle -- the "Courier" button on Blizzard's mail frame (SetUpBlizzard)
 local rows = {}
 local offset = 0
 local visible = {}      -- filtered groups
@@ -448,11 +449,18 @@ local function Build()
     win:SetFrameStrata("HIGH")
     win:EnableMouse(true)
     win.TitleText:SetText(L["ADDON_TITLE"])
+    win:SetClampedToScreen(true)
     win:SetScript("OnHide", function()
         ClosePicker()
         if infoTicker then infoTicker:Cancel() end
         infoTicker = nil
+        UpdateToggle()
     end)
+    win:SetScript("OnShow", function() UpdateToggle() end)
+    -- Closing Courier with its own X counts as "keep it closed" (the Courier button brings it back)
+    if win.CloseButton then
+        win.CloseButton:HookScript("OnClick", function() CF.db.autoOpen = false end)
+    end
 
     win.search = CreateFrame("EditBox", "CourierForeverSearch", win, "SearchBoxTemplate")
     win.search:SetSize(190, 20)
@@ -567,14 +575,67 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Show / hide
 ---------------------------------------------------------------------------------------------------
-function W:Show()
-    if not win then Build() end
+-- Dock next to Blizzard's mail frame, or next to an opened mail (Blizzard places OpenMailFrame 46 px right of
+-- MailFrame, under Courier [in-game 2026-12-05]). Clamped to the screen so a narrow screen can't push it off.
+local function Dock()
+    if not win then return end
     win:ClearAllPoints()
-    if MailFrame then
+    if OpenMailFrame and OpenMailFrame:IsShown() then
+        win:SetPoint("TOPLEFT", OpenMailFrame, "TOPRIGHT", 4, 0)
+    elseif MailFrame then
         win:SetPoint("TOPLEFT", MailFrame, "TOPRIGHT", 4, 0)
     else
         win:SetPoint("CENTER")
     end
+end
+
+function UpdateToggle()
+    if not toggle then return end
+    if W:IsShown() then toggle:LockHighlight() else toggle:UnlockHighlight() end
+end
+
+-- Show/hide by the player (button, /courier, Courier's X): remembered for the next mailbox visit.
+function W:Toggle()
+    if W:IsShown() then
+        W:Hide()
+        CF.db.autoOpen = false
+    else
+        W:Show()
+        CF.db.autoOpen = true
+    end
+end
+
+-- Once, when the mail frame exists: a "Courier" button beside Blizzard's Inbox / Send Mail tabs, and re-docking
+-- when a mail is opened or closed. Only HookScript and a child button: Blizzard's own scripts stay untouched.
+local blizzardSetUp = false
+local function SetUpBlizzard()
+    if blizzardSetUp or not MailFrame then return end
+    blizzardSetUp = true
+    if OpenMailFrame and OpenMailFrame.HookScript then
+        OpenMailFrame:HookScript("OnShow", Dock)
+        OpenMailFrame:HookScript("OnHide", Dock)
+    end
+    toggle = CreateFrame("Button", "CourierForeverToggle", MailFrame, "UIPanelButtonTemplate")
+    toggle:SetSize(90, 22)
+    if MailFrameTab2 then
+        toggle:SetPoint("LEFT", MailFrameTab2, "RIGHT", 6, 2)
+    else
+        toggle:SetPoint("TOPRIGHT", MailFrame, "BOTTOMRIGHT", -6, -4)
+    end
+    toggle:SetText(L["ADDON_TITLE"])
+    toggle:SetScript("OnClick", function() W:Toggle() end)
+    toggle:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["TOGGLE_TIP"], 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    UpdateToggle()
+end
+
+function W:Show()
+    if not win then Build() end
+    Dock()
     if strtrim(win.to:GetText() or "") == "" then
         win.to:SetText(CF.Roster:LastRecipient() or "")
     end
@@ -601,7 +662,9 @@ function W:GetFrame() return win end
 
 local function OnEvent(_, event)
     if event == "MAIL_SHOW" then
+        SetUpBlizzard()
         if CF.db.autoOpen then W:Show() end
+        UpdateToggle()
     elseif event == "MAIL_CLOSED" then
         W:Hide()
     end
@@ -614,10 +677,8 @@ function W:OnInitialize()
     CF:AddCommand("", function()
         if not (MailFrame and MailFrame:IsShown()) then
             CF:Print(L["NEED_MAILBOX"])
-        elseif W:IsShown() then
-            W:Hide()
         else
-            W:Show()
+            W:Toggle()
         end
     end)
     CF:AddCommand("auto", function(rest)

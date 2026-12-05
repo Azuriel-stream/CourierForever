@@ -40,6 +40,7 @@ L["CAT_MISC"] = "Miscellaneous"
 
 -- Window
 L["SEARCH"] = "Search"
+L["TOGGLE_TIP"] = "Show or hide Courier. It remembers: closed stays closed at the next mailbox until you open it here."
 L["SELECT_ALL"] = "All"
 L["SELECT_ALL_TIP"] = "Tick or untick every item in the list (search and category apply)."
 L["EMPTY"] = "Nothing in the mailbox."

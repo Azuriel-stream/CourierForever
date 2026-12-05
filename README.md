@@ -23,8 +23,10 @@ sends them, one mail after another, until the order is done.
 
 | Command | What it does |
 |---|---|
-| `/courier` | show or hide the window (at a mailbox) |
+| **Courier** button (beside Blizzard's Inbox / Send Mail tabs) or `/courier` | show or hide the window; remembered for the next mailbox visit |
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
+
+When you open a mail, Courier moves beside it and moves back when the mail closes.
 | `/courier forget <name>` | remove a typed recipient |
 | `/courier log` | the last send, step by step (for bug reports) |
 | `/courier status` | version and settings |
