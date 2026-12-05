@@ -1,7 +1,14 @@
 local ADDON_NAME, CF = ...
 
+-- CourierForeverDB is account-wide: the character list must be shared by all characters.
 CF.DefaultConfig = {
-    probeRecipient = nil, -- last name used by /courier sendtest
+    autoOpen = true,       -- show the window when a mailbox opens
+    expiryWarnDays = 3,    -- red day count on items in mail expiring sooner than this
+    category = "ALL",      -- last category filter
+    characters = {},       -- [realm] = { [fullName] = { faction =, class =, level =, seen = } }
+    recipients = {},       -- [realm] = { [fullName] = true }: names typed by hand that a mail went to
+    lastRecipient = {},    -- [realm .. "|" .. sender] = fullName
+    lastTrace = {},        -- the last send, step by step (/courier log)
 }
 
 -- Deep Copy Table Helper
@@ -32,5 +39,6 @@ function CF:InitConfig()
     else
         MergeDefaults(CourierForeverDB, CF.DefaultConfig)
     end
+    CourierForeverDB.probeRecipient = nil -- v0.1.0 send probe, removed
     CF.db = CourierForeverDB
 end

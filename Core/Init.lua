@@ -3,7 +3,7 @@ local ADDON_NAME, CF = ...
 _G["CourierForever"] = CF
 
 CF.name = ADDON_NAME
-CF.version = "0.1.0"
+CF.version = "0.2.0"
 CF.modules = {}
 CF.moduleOrder = {}
 CF.isInitialized = false
@@ -68,10 +68,13 @@ local function OnSlash(msg)
     local word, rest = msg:match("^(%S*)%s*(.-)$")
     word = (word or ""):lower()
     local L = CF.L
-    if word == "" or word == "help" then
+    if word == "help" or (word == "" and not CF.commands[""]) then
         CF:Print(L["HELP"])
     elseif word == "status" then
-        CF:Print(L["STATUS_HEADER"] .. " v" .. CF.version)
+        local n = 0
+        for _ in pairs((CF.db and CF.db.characters[CF.realm or ""]) or {}) do n = n + 1 end
+        CF:Print(L["STATUS_HEADER"] .. " " .. string.format(L["STATUS_LINE"], CF.version,
+            (CF.db and CF.db.autoOpen) and L["ON"] or L["OFF"], n))
     elseif word == "debug" then
         local db = CF.db
         if db and db._lastBlockedEvent then

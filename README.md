@@ -1,0 +1,35 @@
+# Courier Forever
+
+Mail routing for a bank character on **WoW: Forever** (interface 16001).
+
+Open a mailbox and Courier's window docks to the right of it. It lists every item in your mail, grouped by item type
+("Silk Cloth ×143"), without opening any mail. Search, filter by category, tick what you want, pick one of your
+characters and press **Send**. Courier takes the items into your bags, packs them into mails of up to 12 stacks and
+sends them, one mail after another, until the order is done.
+
+- **Checks first:** free bag space (one stack at a time is taken and mailed on, so a few free slots are enough) and
+  gold for postage (checked again before every mail).
+- **Amounts:** send all of an item or type an amount. Courier picks the mail stacks that add up to it exactly (or
+  with the least left over, which stays in your bags), using as few stacks as possible.
+- **Expiring mail:** items with a stack in mail that expires within 3 days get a red row ("15 in 2d"), the tooltip
+  lists those mails, and the **Expiring soon** category shows only them. Courier always sends expiring stacks first.
+- **More than the server sent:** the server hands out a limited number of mails and more about once a minute;
+  Courier shows the countdown and fetches the rest by itself while its window is open.
+- **Never touches** COD or GM mail.
+- **Your characters** appear in the recipient list after they log in once with Courier enabled (same realm and
+  faction). Names you type are remembered after the first mail. Mail needs the **full name** (first name and surname).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/courier` | show or hide the window (at a mailbox) |
+| `/courier auto on` / `off` | open the window with the mailbox (default on) |
+| `/courier forget <name>` | remove a typed recipient |
+| `/courier log` | the last send, step by step (for bug reports) |
+| `/courier status` | version and settings |
+| `/courier debug` | last blocked action (for bug reports) |
+
+## Tests
+
+`./tools/test.ps1 CourierForever` from the workspace root: luacheck + the wowsim tests in `tests/` (a fake mailbox).

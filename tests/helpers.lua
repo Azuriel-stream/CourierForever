@@ -1,0 +1,258 @@
+-- Fake mailbox + bags for CourierForever wowsim tests (require("helpers")).
+-- Models what Courier relies on [in-game 2026-12-05]: inbox reads by index, TakeInboxItem (async, items land in the
+-- bags, an emptied mail disappears so later mail numbers shift), attach from the cursor, SendMail (async success).
+local H = {}
+
+H.SILK, H.TIN, H.FADE, H.BOX = 4306, 2771, 3818, 4634
+H.NAMES = { [4306] = "Silk Cloth", [2771] = "Tin Ore", [3818] = "Fadeleaf", [4634] = "Iron Lockbox" }
+H.STACK = { [4306] = 20, [2771] = 20, [3818] = 20, [4634] = 1 }
+H.CLASS = { [4306] = { 7, 5 }, [2771] = { 7, 7 }, [3818] = { 7, 9 }, [4634] = { 15, 0 } }
+H.ME = "Banky Vault"
+
+local function Link(id) return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[" .. H.NAMES[id] .. "]|h|r" end
+
+-- opts: mails = { { days =, cod =, gm =, items = { {id, count}, ... } }, ... }, slots = backpack size,
+--       bagItems = { {id, count}, ... }, money = copper, takeFails = true (server refuses takes)
+function H.Install(s, opts)
+    opts = opts or {}
+    local env = s.env
+    local m = { mails = {}, bags = {}, attach = {}, cursor = nil, sent = {}, takes = {},
+                money = opts.money or 100000, pending = false }
+    s.mailbox = m
+    s.units.player.name, s.units.player.surname = "Banky", "Vault"
+    env.GetNormalizedRealmName = function() return "Realm" end
+    if opts.alts then
+        local chars = { [H.ME] = { faction = "Alliance", class = "WARRIOR" } }
+        for _, a in ipairs(opts.alts) do chars[a[1]] = { faction = a[2] or "Alliance", class = a[3] or "MAGE" } end
+        env.CourierForeverDB = { characters = { Realm = chars } }
+    end
+
+    for _, x in ipairs(opts.mails or {}) do
+        local mail = { days = x.days or 30, cod = x.cod or 0, gm = x.gm or false, items = {} }
+        for j, it in ipairs(x.items) do mail.items[j] = { id = it[1], count = it[2] } end
+        table.insert(m.mails, mail)
+    end
+    for b = 0, 4 do m.bags[b] = { size = (b == 0) and (opts.slots or 16) or 0 } end
+
+    local function Place(id, count)
+        local bag = m.bags[0]
+        for slot = 1, bag.size do                 -- top up partial stacks first, like the client
+            local st = bag[slot]
+            if st and st.id == id and not st.locked and st.count < H.STACK[id] then
+                local add = math.min(count, H.STACK[id] - st.count)
+                st.count, count = st.count + add, count - add
+                if count == 0 then return true end
+            end
+        end
+        for slot = 1, bag.size do
+            if not bag[slot] then
+                bag[slot] = { id = id, count = count }
+                local used = 0
+                for k = 1, bag.size do if bag[k] then used = used + 1 end end
+                m.maxUsed = math.max(m.maxUsed or 0, used)
+                return true
+            end
+        end
+        return false
+    end
+    for _, it in ipairs(opts.bagItems or {}) do Place(it[1], it[2]) end
+    H.Place = Place
+
+    env.GetInboxNumItems = function() return #m.mails, math.max(#m.mails, opts.total or 0) end
+    env.GetInboxHeaderInfo = function(i)
+        local x = m.mails[i]
+        if not x then return end
+        local n = 0
+        for j = 1, 16 do if x.items[j] then n = n + 1 end end
+        return nil, nil, "Alt", "Stuff", 0, x.cod, x.days, n, true, false, false, true, x.gm
+    end
+    env.GetInboxItem = function(i, j)
+        local it = m.mails[i] and m.mails[i].items[j]
+        if not it then return end
+        return H.NAMES[it.id], it.id, 1000 + it.id, it.count, 1, true, false
+    end
+    env.GetInboxItemLink = function(i, j)
+        local it = m.mails[i] and m.mails[i].items[j]
+        return it and Link(it.id) or nil
+    end
+    -- Like the live client: the stack lands in the bags first (0.3 s), the inbox data still shows it until the
+    -- MAIL_INBOX_UPDATE (0.6 s), and an emptied mail is deleted a moment later (1.0 s), which renumbers the mails
+    -- after it. A take aimed at a stack already on its way does nothing.
+    env.TakeInboxItem = function(i, j)
+        local x = m.mails[i]
+        local it = x and x.items[j]
+        table.insert(m.takes, { mail = i, att = j, id = it and it.id, count = it and it.count })
+        if not it or it.taking then return end
+        if (opts.ignoreTakes or 0) > 0 then        -- the server drops this request: nothing happens
+            opts.ignoreTakes = opts.ignoreTakes - 1
+            return
+        end
+        if opts.misroute then                       -- mail numbers shifted: the server hands over the next mail's item
+            opts.misroute = nil
+            x = m.mails[i + 1]
+            j = x and next(x.items)
+            it = x and x.items[j]
+            if not it then return end
+        end
+        it.taking = true
+        m.pending = true
+        env.C_Timer.After(0.3, function()
+            m.pending = false
+            if opts.takeFails or not Place(it.id, it.count) then
+                it.taking = nil
+                s:Fire("UI_ERROR_MESSAGE", 1, "Inventory is full.")
+                s:Fire("MAIL_FAILED", it.id)
+                return
+            end
+            s:Fire("BAG_UPDATE_DELAYED")
+        end)
+        env.C_Timer.After(0.6, function()
+            if not it.taking then return end
+            x.items[j] = nil
+            s:Fire("MAIL_INBOX_UPDATE")
+            if not next(x.items) then
+                env.C_Timer.After(0.4, function()
+                    for k, mm in ipairs(m.mails) do if mm == x then table.remove(m.mails, k) break end end
+                    s:Fire("MAIL_INBOX_UPDATE")
+                end)
+            end
+        end)
+    end
+    -- More mail than the server sent: opts.total (> #mails); the server allows a fetch when m.canCheck is true.
+    m.canCheck, m.checkWait, m.checks = false, 42, 0
+    env.C_Mail = {
+        IsCommandPending = function() return m.pending end,
+        HasInboxMoney = function() return false end,
+        CanCheckInbox = function() return m.canCheck, m.canCheck and 0 or m.checkWait end,
+    }
+    env.CheckInbox = function() m.checks = m.checks + 1 end
+
+    env.C_Container.GetContainerNumSlots = function(b) return m.bags[b] and m.bags[b].size or 0 end
+    env.C_Container.GetContainerNumFreeSlots = function(b)
+        local bag, n = m.bags[b], 0
+        if not bag then return 0, 0 end
+        for slot = 1, bag.size do if not bag[slot] then n = n + 1 end end
+        return n, 0
+    end
+    env.C_Container.GetContainerItemInfo = function(b, slot)
+        local st = m.bags[b] and m.bags[b][slot]
+        if not st then return nil end
+        return { itemID = st.id, stackCount = st.count, isLocked = st.locked or false, hyperlink = Link(st.id) }
+    end
+    env.C_Container.PickupContainerItem = function(b, slot)
+        local st = m.bags[b] and m.bags[b][slot]
+        if m.cursor or not st or st.locked then return end
+        st.locked = true
+        m.cursor = { st = st, count = st.count }
+    end
+    env.C_Container.SplitContainerItem = function(b, slot, n)
+        local st = m.bags[b] and m.bags[b][slot]
+        if m.cursor or not st or st.locked or n >= st.count then return end
+        st.locked = true
+        m.cursor = { st = st, count = n }
+    end
+    env.ClearCursor = function()
+        if m.cursor then m.cursor.st.locked = false end
+        m.cursor = nil
+    end
+    env.CursorHasItem = function() return m.cursor ~= nil end
+    env.ClickSendMailItemButton = function(i, clear)
+        if clear then
+            if m.attach[i] then m.attach[i].st.locked = false end
+            m.attach[i] = nil
+        elseif m.cursor and not m.attach[i] then
+            m.attach[i] = m.cursor
+            m.cursor = nil
+        end
+    end
+    env.HasSendMailItem = function(i) return m.attach[i] ~= nil end
+    env.GetSendMailPrice = function()
+        local n = 0
+        for _ in pairs(m.attach) do n = n + 1 end
+        return 30 * n
+    end
+    env.GetMoney = function() return m.money end
+    env.SendMail = function(to, subject)
+        local items, price = {}, env.GetSendMailPrice()
+        for _, a in pairs(m.attach) do
+            items[a.st.id] = (items[a.st.id] or 0) + a.count
+        end
+        table.insert(m.sent, { to = to, subject = subject, items = items, stacks = price / 30 })
+        m.pending = true
+        env.C_Timer.After(0.5, function()
+            m.pending = false
+            for _, a in pairs(m.attach) do
+                a.st.count = a.st.count - a.count
+                a.st.locked = false
+                if a.st.count <= 0 then
+                    for slot = 1, m.bags[0].size do if m.bags[0][slot] == a.st then m.bags[0][slot] = nil end end
+                end
+            end
+            m.attach = {}
+            m.money = m.money - price
+            s:Fire("MAIL_SEND_SUCCESS")
+        end)
+    end
+
+    env.C_Item.GetItemMaxStackSizeByID = function(id) return H.STACK[id] end
+    env.C_Item.GetItemInfoInstant = function(id)
+        local c = H.CLASS[id] or { 15, 0 }
+        return id, "", "", "", 1000 + id, c[1], c[2]
+    end
+
+    -- Blizzard's mail frame: two pages switched by the tabs
+    env.MailFrame = s:CreateFrame("Frame", "MailFrame")
+    env.MailFrame:Hide()
+    env.InboxFrame = s:CreateFrame("Frame", "InboxFrame", env.MailFrame)
+    env.SendMailFrame = s:CreateFrame("Frame", "SendMailFrame", env.MailFrame)
+    env.SendMailFrame:Hide()
+    env.MailFrameTab1 = s:CreateFrame("Button", "MailFrameTab1", env.MailFrame)
+    env.MailFrameTab1:SetScript("OnClick", function() env.InboxFrame:Show(); env.SendMailFrame:Hide() end)
+    env.MailFrameTab2 = s:CreateFrame("Button", "MailFrameTab2", env.MailFrame)
+    env.MailFrameTab2:SetScript("OnClick", function() env.InboxFrame:Hide(); env.SendMailFrame:Show() end)
+    return m
+end
+
+function H.OpenMailbox(s)
+    s.env.MailFrame:Show()
+    s.env.InboxFrame:Show()
+    s:Fire("MAIL_SHOW")
+    s:Fire("MAIL_INBOX_UPDATE")
+    s:Advance(0.2)
+end
+
+function H.CloseMailbox(s)
+    s.env.MailFrame:Hide()
+    s:Fire("MAIL_CLOSED")
+end
+
+-- The row showing an item (nil if not on screen)
+function H.Row(s, itemID)
+    local i = 1
+    while rawget(s.env, "CourierForeverRow" .. i) do
+        local row = s.env["CourierForeverRow" .. i]
+        if row.group and row.group.itemID == itemID and row:IsShown() then return row end
+        i = i + 1
+    end
+end
+
+function H.Win(s) return rawget(s.env, "CourierForeverWindow") end
+
+function H.BagCount(m, id)
+    local n = 0
+    for slot = 1, m.bags[0].size do
+        local st = m.bags[0][slot]
+        if st and st.id == id then n = n + st.count end
+    end
+    return n
+end
+
+function H.InboxCount(m, id)
+    local n = 0
+    for _, x in ipairs(m.mails) do
+        for _, it in pairs(x.items) do if it.id == id then n = n + it.count end end
+    end
+    return n
+end
+
+return H

@@ -1,0 +1,37 @@
+# CourierForever design
+
+Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in the workspace.
+
+## Modules (TOC order)
+
+| File | Role |
+|---|---|
+| `Core/Init.lua` | namespace `CourierForever`, module registry, slash commands (`CF:AddCommand`), blocked-action interceptor |
+| `Core/Config.lua` | account-wide `CourierForeverDB` (character list must be shared) |
+| `Core/Utils.lua` | full name with surname, bag stacks / free slots, money text, constants |
+| `Data/Categories.lua` | category filter from item class/subclass (Forever uses the modern classes) |
+| `Modules/Roster.lua` | registers each character at login; recipient list; typed names remembered |
+| `Modules/Inbox.lua` | reads the inbox by index into one group per item type; COD/GM mail skipped |
+| `Modules/Dispatcher.lua` | plan (checks) + the send job |
+| `UI/Window.lua` | the window docked to `MailFrame`; own picker lists (no Blizzard dropdown menus) |
+
+## Send job (Dispatcher)
+
+A `C_Timer` ticker (0.15 s, Blizzard's Open All delay) runs rounds of three phases:
+
+1. **take**: one stack at a time (`TakeInboxItem`). Which stacks: `Dispatcher.PickStacks`, re-run on the fresh inbox
+   before every take: stacks in mail expiring within 3 days first, then a 0/1 knapsack over the other stacks for the
+   least left over, then the fewest stacks, then the soonest expiry. After a take Courier waits for
+   `MAIL_INBOX_UPDATE` (and, if the mail was emptied, for it to be deleted), then credits what arrived (bag diff);
+   an unticked item stops the job, nothing arriving is retried twice (kb gotchas#mail-take-stale).
+   Stops taking when one mail's worth (12 stacks) is in the bags or no free slot is left.
+2. **attach**: one stack per tick onto Blizzard's Send Mail page (`PickupContainerItem` / `SplitContainerItem` for a
+   partial amount, then `ClickSendMailItemButton`). Attached stacks stay locked in the bags until the mail goes.
+3. **send**: `GetSendMailPrice` vs `GetMoney`, then `SendMail(fullName, subject, "")`; the next round starts on
+   `MAIL_SEND_SUCCESS`.
+
+Stops (attachments taken off again) on: Stop, mailbox closed, `MAIL_FAILED`, a take that doesn't arrive, not enough
+gold, bags full. The game's red error text (`UI_ERROR_MESSAGE`) is shown with the reason.
+
+Evidence: reads/takes on unopened mail, attach from addon code, and `SendMail` from addon code (click and timer)
+are all [in-game 2026-12-05]. `SendMail` from `/run` is refused (#noscript).

@@ -2,7 +2,7 @@
 ## Title: |cffC8A165Courier|r Forever
 ## Notes: Bank-character mail routing: see every item in the mailbox, search, select, send to your characters.
 ## Author: Azuriel
-## Version: 0.1.0
+## Version: 0.2.0
 ## Category: Mail
 ## SavedVariables: CourierForeverDB
 
@@ -13,6 +13,15 @@ Locales\enUS.lua
 # Core Framework
 Core\Init.lua
 Core\Config.lua
+Core\Utils.lua
+
+# Static Data
+Data\Categories.lua
 
 # Functional Modules
-Modules\SendProbe.lua
+Modules\Roster.lua
+Modules\Inbox.lua
+Modules\Dispatcher.lua
+
+# Interface
+UI\Window.lua
