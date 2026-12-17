@@ -104,6 +104,7 @@ function S:Check()
     local placed = {}
     for id, r in pairs(self:Rules(CF.me)) do
         local have = self:Have(CF.me, id)
+        if r.craft then have = have + CF.Crafts:Craftable(CF.me, id) end -- reagents ordered instead (v0.9.0)
         local need = math.max(0, r.qty - have)
         local o = MyOrder(id)
         local rem = o and CF.Orders:Remaining(o) or 0

@@ -1,0 +1,144 @@
+-- v0.9.0 crafting chains: recipes saved from the profession window (learned item recipes only, not a linked one),
+-- an order nobody can fill whose requester can craft it gets a Craft suggestion (shortfall, yield rounding, who
+-- holds the reagents), applying it orders the reagents for the requester and lowers the order; a stock rule then
+-- counts what can be crafted from incoming reagents instead of ordering the item again.
+local H = require("helpers")
+
+local CAELIA, CULTER, KAELEN = "Caelia Dawnstriker", "Culter Vault", "Kaelen Cloudshaper"
+local ORE, BAR, COPPER, BRONZE = 2771, 3576, 2840, 2841 -- Tin Ore, Tin Bar, Copper Bar, Bronze Bar
+
+local function Said(w, text)
+    local n = 0
+    for _, line in ipairs(w.output) do
+        if tostring(line):find(text, 1, true) then n = n + 1 end
+    end
+    return n
+end
+
+local function FakeProfessions(s, state)
+    local recipes = {
+        [101] = { info = { recipeID = 101, name = "Smelt Tin", learned = true },
+                  s = { outputItemID = BAR, quantityMin = 1, reagentSlotSchematics = {
+                      { required = true, quantityRequired = 1, reagents = { { itemID = ORE } } } } } },
+        [102] = { info = { recipeID = 102, name = "Smelt Bronze", learned = true },
+                  s = { outputItemID = BRONZE, quantityMin = 2, reagentSlotSchematics = {
+                      { required = true, quantityRequired = 1, reagents = { { itemID = COPPER } } },
+                      { required = true, quantityRequired = 1, reagents = { { itemID = BAR } } } } } },
+        [103] = { info = { recipeID = 103, name = "Smelt Gold", learned = false },
+                  s = { outputItemID = 3577, quantityMin = 1, reagentSlotSchematics = {
+                      { required = true, quantityRequired = 1, reagents = { { itemID = 776 } } } } } },
+        [104] = { info = { recipeID = 104, name = "Enchant Something", learned = true },
+                  s = { quantityMin = 1, reagentSlotSchematics = {} } }, -- no item made
+    }
+    s.env.C_TradeSkillUI = {
+        IsTradeSkillReady = function() return true end,
+        IsTradeSkillLinked = function() return state.linked end,
+        GetBaseProfessionInfo = function() return { professionID = 186, professionName = "Mining" } end,
+        GetAllRecipeIDs = function() return { 101, 102, 103, 104 } end,
+        GetRecipeInfo = function(id) return recipes[id] and recipes[id].info end,
+        GetRecipeSchematic = function(id) return recipes[id] and recipes[id].s end,
+    }
+end
+
+return function(_, t)
+    for id, n in pairs({ [BAR] = "Tin Bar", [COPPER] = "Copper Bar", [BRONZE] = "Bronze Bar" }) do
+        H.NAMES[id], H.STACK[id], H.CLASS[id] = n, 20, { 7, 7 }
+    end
+    local now = os.time()
+    local state = { linked = false }
+    local db = {
+        characters = { Realm = { [CAELIA] = { faction = "Alliance" }, [CULTER] = { faction = "Alliance" },
+                                 [KAELEN] = { faction = "Alliance" } } },
+        snapshots = { Realm = { [CULTER] = { at = now, shown = 1, total = 1, skipped = 0,
+            groups = { { id = ORE, name = "Tin Ore", e = { { c = 40, x = now + 20 * 86400 } } } } } } },
+        items = { [ORE] = { n = "Tin Ore" }, [BAR] = { n = "Tin Bar" }, [COPPER] = { n = "Copper Bar" },
+                  [BRONZE] = { n = "Bronze Bar" } },
+        inventory = { Realm = {
+            [CULTER] = { bags = { [BAR] = 4 }, bagsAt = now },
+            [CAELIA] = { bags = {}, bagsAt = now, bank = {}, bankAt = now },
+        } },
+    }
+    local w = t.fresh(function(s)
+        H.Install(s, {})
+        s.units.player.name, s.units.player.surname = "Caelia", "Dawnstriker"
+        s.env.CourierForeverDB = db
+        FakeProfessions(s, state)
+    end)
+    local CF = w.env.CourierForever
+
+    ---------------------------------------------------------------- recipes saved
+    state.linked = true
+    w:Fire("TRADE_SKILL_LIST_UPDATE")
+    w:Advance(2)
+    t.eq(Said(w, "Recipes saved"), 0, "someone else's linked profession isn't saved")
+    state.linked = false
+    w:Fire("TRADE_SKILL_LIST_UPDATE")
+    w:Advance(2)
+    t.eq(Said(w, "Recipes saved for crafting suggestions: Mining, 2 item recipes"), 1, "learned item recipes saved")
+    w:Fire("TRADE_SKILL_LIST_UPDATE")
+    w:Advance(2)
+    t.eq(Said(w, "Recipes saved"), 1, "unchanged: said once")
+    t.ok(CF.Crafts:Recipe(CAELIA, BAR) ~= nil, "Caelia can smelt Tin Bar")
+    t.ok(CF.Crafts:Recipe(CAELIA, 3577) == nil, "not a recipe she hasn't learned")
+
+    ---------------------------------------------------------------- suggestion and Craft
+    local bars = CF.Orders:Add({ itemID = BAR, name = "Tin Bar" }, 24)
+    local sg = CF.Crafts:Suggest(bars)
+    t.ok(sg ~= nil, "nobody can send enough bars: suggestion")
+    t.eq(sg.short, 20, "short: 24 ordered - 4 Culter can send")
+    t.eq(sg.reagents[1].need, 20, "Tin Ore ×20")
+    t.eq(sg.reagents[1].holders, CULTER .. " 40", "who holds the ore")
+    w:Slash("/courier")
+    CF.Window:SelectTab("orders")
+    local row = w.env.CourierForeverOrderRow1
+    t.ok(w.env.CourierForeverOrderRow1Craft:IsShown(), "Craft button on the order")
+    t.ok(row.held:GetText():find("Tin Ore ×20 %(Culter Vault 40%)"), "hint: " .. row.held:GetText())
+    w.env.CourierForeverOrderRow1Craft:Click()
+    local open = CF.Orders:Open()
+    local ore, bar
+    for _, o in ipairs(open) do
+        if o.itemID == ORE then ore = o end
+        if o.itemID == BAR then bar = o end
+    end
+    t.ok(ore and ore.qty == 20 and ore.requester == CAELIA and ore.makes == BAR, "Tin Ore ×20 ordered for Caelia")
+    t.ok(bar and bar.qty == 4, "bar order lowered to the 4 Culter can send")
+    t.ok(CF.Crafts:Suggest(bar) == nil, "no suggestion left on it")
+    t.eq(Said(w, "Tin Bar: 20 to be crafted by " .. CAELIA), 1, "chat says so")
+    local oreRow
+    for i = 1, 9 do
+        local r = w.env["CourierForeverOrderRow" .. i]
+        if r.order and r.order.itemID == ORE then oreRow = r end
+    end
+    t.ok(oreRow and oreRow.forText:GetText():find("to make Tin Bar"), "ore order says what it's for")
+
+    ---------------------------------------------------------------- yield rounding, no suggestion cases
+    local bronze = CF.Orders:Add({ itemID = BRONZE, name = "Bronze Bar" }, 5)
+    sg = CF.Crafts:Suggest(bronze)
+    t.ok(sg and sg.crafts == 3 and sg.makes == 6, "2 per craft: 5 → 3 crafts")
+    local need = {}
+    for _, r in ipairs(sg.reagents) do need[r.itemID] = r end
+    t.eq(need[COPPER].add, 3, "copper 3")
+    t.eq(need[BAR].need, 3, "tin bar 3 needed")
+    t.eq(need[BAR].add, 0, "tin bars: already ordered (4 open)")
+    CF.Orders:Cancel(bronze.id)
+    CF.Orders:Cancel(bar.id)
+    local few = CF.Orders:Add({ itemID = BAR, name = "Tin Bar" }, 3)
+    t.ok(CF.Crafts:Suggest(few) == nil, "Culter can send 3: no suggestion")
+    CF.Orders:Cancel(few.id)
+    local theirs = CF.Orders:Add({ itemID = BAR, name = "Tin Bar" }, 20, false, KAELEN)
+    t.ok(CF.Crafts:Suggest(theirs) == nil, "Kaelen can't smelt: no suggestion")
+    CF.Orders:Cancel(theirs.id)
+    CF.Orders:Cancel(ore.id)
+
+    ---------------------------------------------------------------- minimum stock + Craft
+    CF.Stock:Set({ itemID = BAR, name = "Tin Bar" }, 20)
+    w:Advance(1)
+    bar = CF.Orders:Open()[1]
+    t.ok(bar and bar.auto and bar.qty == 20, "keep 20 bars: auto order 20")
+    CF.Crafts:Apply(bar)
+    t.ok(CF.Stock:Rules(CAELIA)[BAR].craft, "the rule now counts crafts")
+    t.eq(bar.qty, 4, "auto order lowered to 4")
+    CF.Stock:Check()
+    t.eq(bar.qty, 4, "rule doesn't grow it back: 16 bars can be smelted from the ore ordered")
+    t.eq(#w.violations, 0, "no violations")
+end

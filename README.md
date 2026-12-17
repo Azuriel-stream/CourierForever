@@ -73,6 +73,16 @@ On the profession window, **Order reagents** orders what this character is missi
 Blizzard's craft-count box: reagents × crafts, minus what it holds anywhere and what its open orders already ask
 for. The tooltip shows each reagent before you click.
 
+### Crafting suggestions
+
+Courier remembers what each character can craft once it has opened that profession window. When an order can't be
+filled because no other character holds enough of the item, but the character who ordered it can make it (Thorium
+Ore into Thorium Bar, cloth into bolts, leather upgrades...), the order on the Orders tab says so: "20 short: no one
+can send them. Caelia can make them from Thorium Ore ×20 (Culter Vault 40)". **Craft** orders the missing reagents
+for that character instead and lowers the item's order by the shortfall. A minimum stock rule then counts what can
+be crafted from the reagents on their way. **Order reagents** mentions it in chat too. One step only (ore → bar);
+`/courier crafts` lists the saved recipes.
+
 ## At the bank
 
 When you open your bank and there's something to do, a Courier panel opens beside it (no panel = nothing to fetch
@@ -95,6 +105,7 @@ or store; its X closes it until your next visit):
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
 | `/courier forget <name>` | remove a typed recipient |
 | `/courier orders` | list open standing orders in chat |
+| `/courier crafts` | saved recipes per character and profession |
 | `/courier stock` | minimum stock rules with current stock |
 | `/courier expiry` / `on` / `off` | mail expiring soon on any character (as last seen); `on`/`off`: the same list at login (default on) |
 | `/courier gold` | gold per character on this realm |

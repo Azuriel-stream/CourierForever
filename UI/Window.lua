@@ -487,13 +487,16 @@ local function UpdateOrders()
             row.progress:SetText(string.format("%d / %d", have, r.qty))
             Kit.SetTextColor(row.progress, have >= r.qty and C.green or C.goldText)
             row.held:SetText(StockText(x))
+            row.suggest = false
             row:SetAlpha(1)
             row:Show()
         elseif o then
             row.icon:SetTexture(o.icon)
             row.name:SetText(o.name)
             row.name:SetTextColor(Utils.QualityColor(o.quality))
-            row.forText:SetText(string.format(o.auto and L["ORDER_FOR_AUTO"] or L["ORDER_FOR"], o.requester))
+            local forText = string.format(o.auto and L["ORDER_FOR_AUTO"] or L["ORDER_FOR"], o.requester)
+            if o.makes then forText = string.format(L["ORDER_FOR_MAKES"], o.requester, CF.Inventory:ItemName(o.makes)) end
+            row.forText:SetText(forText)
             if o.done then
                 row.progress:SetText(L["ORDER_DONE_TAG"])
                 Kit.SetTextColor(row.progress, C.green)
@@ -502,8 +505,18 @@ local function UpdateOrders()
                 Kit.SetTextColor(row.progress, C.goldText)
             end
             local held = CF.Orders:HeldText(o)
-            row.held:SetText(held and string.format(L["ORDER_HELD"], held) or L["ORDER_HELD_NONE"])
+            local s = CF.Crafts:Suggest(o)
+            row.suggest = s or false
+            if s then
+                row.held:SetText(string.format(L["CRAFT_HINT"], s.short, o.requester, CF.Crafts:ReagentsText(s)))
+            else
+                row.held:SetText(held and string.format(L["ORDER_HELD"], held) or L["ORDER_HELD_NONE"])
+            end
             row:SetAlpha(o.done and 0.6 or 1)
+        end
+        if entry then
+            row.craft:SetShown(row.suggest and true or false)
+            row.held:SetPoint("RIGHT", row, "RIGHT", row.suggest and -146 or -96, 0)
             row:Show()
         else
             row:Hide()
@@ -848,6 +861,27 @@ local function BuildOrderRow(parent, i)
     row.progress = Kit.Text(row, 13, C.goldText)
     row.progress:SetPoint("RIGHT", row, "RIGHT", -36, 0)
     row.progress:SetJustifyH("RIGHT")
+    row.craft = Kit.Button(row, L["CRAFT_BTN"], 50, function()
+        if row.order and row.suggest then CF.Crafts:Apply(row.order) end
+    end, "CourierForeverOrderRow" .. i .. "Craft")
+    row.craft:SetHeight(20)
+    row.craft:SetPoint("RIGHT", -86, 0)
+    row.craft:Hide()
+    row.craft:HookScript("OnEnter", function(self)
+        local s = row.suggest
+        if not s then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["CRAFT_BTN"])
+        GameTooltip:AddLine(string.format(L["CRAFT_TIP"], s.order.requester, s.prof or "?", s.makes, s.order.name,
+            s.crafts, s.short), 1, 1, 1, true)
+        for _, r in ipairs(s.reagents) do
+            GameTooltip:AddDoubleLine(string.format("%s %d / %d", r.name, math.min(r.have + r.ordered, r.need), r.need),
+                r.add > 0 and string.format(L["REAGENTS_TIP_ORDER"], r.add) or L["REAGENTS_TIP_OK"],
+                0.9, 0.9, 0.9, 1, 0.82, 0)
+        end
+        GameTooltip:Show()
+    end)
+    row.craft:HookScript("OnLeave", function() GameTooltip:Hide() end)
     row.cancel = Kit.Button(row, "", 22, function()
         if row.rule then
             CF.Stock:Remove(row.rule.owner, row.rule.itemID)

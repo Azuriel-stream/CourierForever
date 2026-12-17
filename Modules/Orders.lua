@@ -5,7 +5,8 @@ local ADDON_NAME, CF = ...
 -- item to the requester counts (Dispatcher:OnMailSent). Partial fills stay open for the rest. The requester hears
 -- about progress / completion at its next login. Account-wide: CF.db.orders[realm] = { order, ... }
 --   order = { id, itemID, name, icon, link, quality, qty, filled, seen, requester, created, done, from = { [name] = n },
---             auto = true while only minimum stock (Modules/Stock.lua) asked for it }
+--             auto = true while only minimum stock (Modules/Stock.lua) asked for it,
+--             makes = itemID the requester crafts from it (Modules/Crafts.lua) }
 local O = CF:RegisterModule("Orders")
 local Utils = CF.Utils
 local L = CF.L
@@ -37,10 +38,12 @@ end
 
 -- Order `qty` of an item for the logged-in character. An open order for the same item grows instead.
 -- auto: placed by minimum stock; an order someone placed by hand never becomes auto (and so is never shrunk).
-function O:Add(g, qty, auto)
-    if not (g and qty and qty > 0 and CF.me) then return end
+-- requester: another character (crafting suggestions order reagents for the requester of the item); default: you.
+function O:Add(g, qty, auto, requester)
+    requester = requester or CF.me
+    if not (g and qty and qty > 0 and requester) then return end
     for _, o in ipairs(self:All()) do
-        if not o.done and o.itemID == g.itemID and Utils.SameName(o.requester, CF.me) then
+        if not o.done and o.itemID == g.itemID and Utils.SameName(o.requester, requester) then
             o.qty = o.qty + qty
             if not auto then o.auto = nil end
             Notify()
@@ -50,7 +53,7 @@ function O:Add(g, qty, auto)
     CF.db.nextOrderId = (CF.db.nextOrderId or 0) + 1
     local o = {
         id = CF.db.nextOrderId, itemID = g.itemID, name = g.name, icon = g.icon, link = g.link, quality = g.quality,
-        qty = qty, filled = 0, seen = 0, requester = CF.me, created = time(), from = {}, auto = auto or nil,
+        qty = qty, filled = 0, seen = 0, requester = requester, created = time(), from = {}, auto = auto or nil,
     }
     table.insert(self:All(), o)
     Notify()

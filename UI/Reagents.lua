@@ -68,6 +68,15 @@ function R:Order(recipeID, crafts)
     else
         CF:Print(L["REAGENTS_ORDERED"], crafts, recipe or "?", table.concat(placed, ", "))
     end
+    -- v0.9.0: a reagent nobody has that you can make yourself
+    for _, e in ipairs(list) do
+        local o
+        for _, x in ipairs(CF.Orders:Open()) do
+            if x.itemID == e.itemID and Utils.SameName(x.requester, CF.me) then o = x end
+        end
+        local s = o and CF.Crafts:Suggest(o)
+        if s then CF:Print(L["CRAFT_NOTICE"], s.short, e.name, s.prof or "?", CF.Crafts:ReagentsText(s)) end
+    end
     return #placed
 end
 
