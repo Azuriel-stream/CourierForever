@@ -4,8 +4,18 @@
 -- counts what can be crafted from incoming reagents instead of ordering the item again.
 local H = require("helpers")
 
-local CAELIA, CULTER, KAELEN = "Caelia Dawnstriker", "Culter Vault", "Kaelen Cloudshaper"
+local CAELIA, CULTER, KAELEN, ZAN = "Caelia Dawnstriker", "Culter Vault", "Kaelen Cloudshaper", "Zan Flameblood"
 local ORE, BAR, COPPER, BRONZE = 2771, 3576, 2840, 2841 -- Tin Ore, Tin Bar, Copper Bar, Bronze Bar
+local LEATHER, SCRAPS = 2318, 2934 -- Light Leather, Ruined Leather Scraps
+-- v0.10.0: saved recipes of two alts (Kaelen also smelts tin: the requester still comes first)
+local LW = { [LEATHER] = { id = 2881, n = "Light Leather", y = 1, g = { [SCRAPS] = 3 } } }
+local function AltCrafts()
+    return { Realm = {
+        [KAELEN] = { [165] = { name = "Leatherworking", r = { [LEATHER] = LW[LEATHER] } },
+                     [186] = { name = "Mining", r = { [BAR] = { id = 3304, n = "Smelt Tin", y = 1, g = { [ORE] = 1 } } } } },
+        [ZAN] = { [165] = { name = "Leatherworking", r = { [LEATHER] = LW[LEATHER] } } },
+    } }
+end
 
 local function Said(w, text)
     local n = 0
@@ -41,20 +51,25 @@ local function FakeProfessions(s, state)
 end
 
 return function(_, t)
-    for id, n in pairs({ [BAR] = "Tin Bar", [COPPER] = "Copper Bar", [BRONZE] = "Bronze Bar" }) do
-        H.NAMES[id], H.STACK[id], H.CLASS[id] = n, 20, { 7, 7 }
+    for id, n in pairs({ [BAR] = "Tin Bar", [COPPER] = "Copper Bar", [BRONZE] = "Bronze Bar", [LEATHER] = "Light Leather",
+                         [SCRAPS] = "Ruined Leather Scraps" }) do
+        H.NAMES[id], H.STACK[id], H.CLASS[id] = n, 100, { 7, 7 }
     end
     local now = os.time()
     local state = { linked = false }
     local db = {
         characters = { Realm = { [CAELIA] = { faction = "Alliance" }, [CULTER] = { faction = "Alliance" },
-                                 [KAELEN] = { faction = "Alliance" } } },
+                                 [KAELEN] = { faction = "Alliance" }, [ZAN] = { faction = "Alliance" } } },
+        crafts = AltCrafts(),
         snapshots = { Realm = { [CULTER] = { at = now, shown = 1, total = 1, skipped = 0,
             groups = { { id = ORE, name = "Tin Ore", e = { { c = 40, x = now + 20 * 86400 } } } } } } },
         items = { [ORE] = { n = "Tin Ore" }, [BAR] = { n = "Tin Bar" }, [COPPER] = { n = "Copper Bar" },
-                  [BRONZE] = { n = "Bronze Bar" } },
+                  [BRONZE] = { n = "Bronze Bar" }, [LEATHER] = { n = "Light Leather" },
+                  [SCRAPS] = { n = "Ruined Leather Scraps" } },
         inventory = { Realm = {
-            [CULTER] = { bags = { [BAR] = 4 }, bagsAt = now },
+            [CULTER] = { bags = { [BAR] = 4, [SCRAPS] = 200 }, bagsAt = now },
+            [KAELEN] = { bags = { [SCRAPS] = 90 }, bagsAt = now },
+            [ZAN] = { bags = { [SCRAPS] = 9 }, bagsAt = now },
             [CAELIA] = { bags = {}, bagsAt = now, bank = {}, bankAt = now },
         } },
     }
@@ -125,8 +140,8 @@ return function(_, t)
     local few = CF.Orders:Add({ itemID = BAR, name = "Tin Bar" }, 3)
     t.ok(CF.Crafts:Suggest(few) == nil, "Culter can send 3: no suggestion")
     CF.Orders:Cancel(few.id)
-    local theirs = CF.Orders:Add({ itemID = BAR, name = "Tin Bar" }, 20, false, KAELEN)
-    t.ok(CF.Crafts:Suggest(theirs) == nil, "Kaelen can't smelt: no suggestion")
+    local theirs = CF.Orders:Add({ itemID = COPPER, name = "Copper Bar" }, 20, false, KAELEN)
+    t.ok(CF.Crafts:Suggest(theirs) == nil, "nobody can make Copper Bar: no suggestion")
     CF.Orders:Cancel(theirs.id)
     CF.Orders:Cancel(ore.id)
 
@@ -140,5 +155,64 @@ return function(_, t)
     t.eq(bar.qty, 4, "auto order lowered to 4")
     CF.Stock:Check()
     t.eq(bar.qty, 4, "rule doesn't grow it back: 16 bars can be smelted from the ore ordered")
+
+    ---------------------------------------------------------------- v0.10.0: an alt crafts
+    CF.Orders:Cancel(bar.id)
+    CF.Stock:Remove(CAELIA, BAR)
+    for _, o in ipairs(CF.Orders:All()) do CF.Orders:Cancel(o.id) end
+    local lea = CF.Orders:Add({ itemID = LEATHER, name = "Light Leather" }, 100)
+    local s2 = CF.Crafts:Suggest(lea)
+    t.ok(s2 and s2.crafter == KAELEN and not s2.self, "Caelia can't, Kaelen (scraps for 30) beats Zan (3)")
+    t.eq(s2.reagents[1].need, 300, "scraps 300")
+    t.eq(s2.reagents[1].add, 210, "minus Kaelen's 90")
+    t.eq(s2.reagents[1].holders, CULTER .. " 200, " .. ZAN .. " 9", "who else holds scraps")
+    CF.Window:Refresh()
+    row = w.env.CourierForeverOrderRow1
+    t.ok(row.held:GetText():find(KAELEN .. " can make them"), "hint names Kaelen: " .. row.held:GetText())
+    w.env.CourierForeverOrderRow1Craft:Click()
+    local scraps
+    for _, o in ipairs(CF.Orders:Open()) do if o.itemID == SCRAPS then scraps = o end end
+    t.ok(scraps and scraps.requester == KAELEN and scraps.qty == 210 and scraps.makesFor == CAELIA,
+        "scraps ×210 ordered for Kaelen, to make leather for Caelia")
+    t.ok(lea.qty == 100 and not lea.done and lea.craftBy == KAELEN, "the leather order stays open, Kaelen crafts")
+    t.ok(CF.Crafts:Suggest(lea) == nil, "no second suggestion")
+    t.eq(Said(w, "Light Leather: 100 for " .. CAELIA .. " to be crafted by " .. KAELEN), 1, "chat says so")
+    CF.Window:Refresh()
+    local leaRow, scrapRow
+    for i = 1, 9 do
+        local r = w.env["CourierForeverOrderRow" .. i]
+        if r.order and r.order.itemID == LEATHER then leaRow = r end
+        if r.order and r.order.itemID == SCRAPS then scrapRow = r end
+    end
+    t.ok(leaRow.held:GetText():find(KAELEN .. " crafts them %(100 left%)"), "status: " .. leaRow.held:GetText())
+    t.ok(not w.env[leaRow:GetName() .. "Craft"]:IsShown(), "no Craft button any more")
+    t.ok(scrapRow.forText:GetText():find("to make Light Leather for " .. CAELIA), "scraps row: " .. scrapRow.forText:GetText())
     t.eq(#w.violations, 0, "no violations")
+
+    ---------------------------------------------------------------- Kaelen's login: the reminder
+    local saved = w.env.CourierForeverDB
+    w = t.fresh(function(s)
+        H.Install(s, { bagItems = { { SCRAPS, 90 } } })
+        s.units.player.name, s.units.player.surname = "Kaelen", "Cloudshaper"
+        s.env.CourierForeverDB = saved
+    end)
+    w:Advance(6)
+    t.eq(Said(w, "Craft Light Leather ×100 for " .. CAELIA .. ": reagents on hand for 30"), 1, "reminder at login")
+    -- the crafter's own Orders tab says what to do (Craft is only for placing the reagent orders)
+    w:Slash("/courier")
+    w.env.CourierForever.Window:SelectTab("orders")
+    local mine
+    for i = 1, 9 do
+        local r = w.env["CourierForeverOrderRow" .. i]
+        if r.order and r.order.itemID == LEATHER then mine = r end
+    end
+    t.ok(mine and mine.held:GetText():find("You craft these %(100 left; reagents on hand for 30%)"),
+        "Kaelen's view: " .. tostring(mine and mine.held:GetText()))
+    local sr
+    for i = 1, 9 do
+        local r = w.env["CourierForeverOrderRow" .. i]
+        if r.order and r.order.itemID == SCRAPS then sr = r end
+    end
+    t.eq(sr.icon:GetTexture(), 1000 + SCRAPS, "reagent order has an icon (the name cache had none)")
+    t.eq(#w.violations, 0, "no violations (Kaelen)")
 end

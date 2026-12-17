@@ -6,7 +6,8 @@ local ADDON_NAME, CF = ...
 -- about progress / completion at its next login. Account-wide: CF.db.orders[realm] = { order, ... }
 --   order = { id, itemID, name, icon, link, quality, qty, filled, seen, requester, created, done, from = { [name] = n },
 --             auto = true while only minimum stock (Modules/Stock.lua) asked for it,
---             makes = itemID the requester crafts from it (Modules/Crafts.lua) }
+--             makes = itemID the requester crafts from it, makesFor = who gets the crafted item (an alt crafts),
+--             craftBy = the alt that crafts this order's item (Modules/Crafts.lua) }
 local O = CF:RegisterModule("Orders")
 local Utils = CF.Utils
 local L = CF.L
@@ -59,6 +60,9 @@ function O:Add(g, qty, auto, requester)
     Notify()
     return o
 end
+
+-- Something on an order changed outside Add / Shrink / Cancel: redraw.
+function O:Touch() Notify() end
 
 -- Minimum stock needs less: lower the order by n; nothing left to send closes it (done if part came, else removed).
 function O:Shrink(o, n)

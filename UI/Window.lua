@@ -491,11 +491,15 @@ local function UpdateOrders()
             row:SetAlpha(1)
             row:Show()
         elseif o then
-            row.icon:SetTexture(o.icon)
+            row.icon:SetTexture(o.icon or select(5, C_Item.GetItemInfoInstant(o.itemID)))
             row.name:SetText(o.name)
             row.name:SetTextColor(Utils.QualityColor(o.quality))
             local forText = string.format(o.auto and L["ORDER_FOR_AUTO"] or L["ORDER_FOR"], o.requester)
-            if o.makes then forText = string.format(L["ORDER_FOR_MAKES"], o.requester, CF.Inventory:ItemName(o.makes)) end
+            if o.makes and o.makesFor then
+                forText = string.format(L["ORDER_FOR_MAKES_FOR"], o.requester, CF.Inventory:ItemName(o.makes), o.makesFor)
+            elseif o.makes then
+                forText = string.format(L["ORDER_FOR_MAKES"], o.requester, CF.Inventory:ItemName(o.makes))
+            end
             row.forText:SetText(forText)
             if o.done then
                 row.progress:SetText(L["ORDER_DONE_TAG"])
@@ -506,9 +510,16 @@ local function UpdateOrders()
             end
             local held = CF.Orders:HeldText(o)
             local s = CF.Crafts:Suggest(o)
+            local st = not s and CF.Crafts:Status(o)
             row.suggest = s or false
             if s then
-                row.held:SetText(string.format(L["CRAFT_HINT"], s.short, o.requester, CF.Crafts:ReagentsText(s)))
+                row.held:SetText(string.format(L["CRAFT_HINT"], s.short, s.crafter, CF.Crafts:ReagentsText(s)))
+            elseif st then
+                if Utils.SameName(st.crafter, CF.me) then
+                    row.held:SetText(string.format(L["CRAFT_STATUS_YOU"], st.left, math.min(st.ready, st.left)))
+                else
+                    row.held:SetText(string.format(L["CRAFT_STATUS"], st.crafter, st.left, CF.Crafts:ProgressText(st)))
+                end
             else
                 row.held:SetText(held and string.format(L["ORDER_HELD"], held) or L["ORDER_HELD_NONE"])
             end
@@ -854,6 +865,9 @@ local function BuildOrderRow(parent, i)
     row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 2)
     row.forText = Kit.Text(row, 11, C.muted)
     row.forText:SetPoint("LEFT", row.name, "RIGHT", 6, 0)
+    row.forText:SetPoint("RIGHT", row, "RIGHT", -96, 0) -- stops left of the progress; the tooltip has it in full
+    row.forText:SetJustifyH("LEFT")
+    row.forText:SetWordWrap(false)
     row.held = Kit.Text(row, 10, C.muted)
     row.held:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, -2)
     row.held:SetPoint("RIGHT", row, "RIGHT", -96, 0)
@@ -872,8 +886,8 @@ local function BuildOrderRow(parent, i)
         if not s then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L["CRAFT_BTN"])
-        GameTooltip:AddLine(string.format(L["CRAFT_TIP"], s.order.requester, s.prof or "?", s.makes, s.order.name,
-            s.crafts, s.short), 1, 1, 1, true)
+        GameTooltip:AddLine(string.format(s.self and L["CRAFT_TIP"] or L["CRAFT_TIP_ALT"], s.crafter, s.prof or "?",
+            s.makes, s.order.name, s.crafts, s.short), 1, 1, 1, true)
         for _, r in ipairs(s.reagents) do
             GameTooltip:AddDoubleLine(string.format("%s %d / %d", r.name, math.min(r.have + r.ordered, r.need), r.need),
                 r.add > 0 and string.format(L["REAGENTS_TIP_ORDER"], r.add) or L["REAGENTS_TIP_OK"],
@@ -910,6 +924,10 @@ local function BuildOrderRow(parent, i)
         if self.rule then
             GameTooltip:AddLine(string.format(L["STOCK_TIP"], self.rule.owner, it.qty), 1, 0.82, 0, true)
         end
+        -- the row's two text lines in full (they're cut to fit the row)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(self.name:GetText() .. "  " .. (self.forText:GetText() or ""), 1, 0.82, 0, true)
+        GameTooltip:AddLine(self.held:GetText() or "", 0.8, 0.8, 0.8, true)
         if not CF.db.tooltipCounts then CF.Inventory:AddTooltipLines(GameTooltip, id, true) end
         GameTooltip:Show()
     end)

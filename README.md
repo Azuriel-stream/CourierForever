@@ -83,6 +83,12 @@ for that character instead and lowers the item's order by the shortfall. A minim
 be crafted from the reagents on their way. **Order reagents** mentions it in chat too. One step only (ore → bar);
 `/courier crafts` lists the saved recipes.
 
+If the character who ordered can't make it but another of your characters can (Kaelen makes Light Leather for
+Caelia), the hint names that character, the one holding reagents for the most crafts. **Craft** then orders the
+reagents for the crafter; the order stays open and reads "Kaelen crafts them (N left)" until Kaelen sends what it
+made (Fill at a mailbox, as usual). Kaelen is reminded at login: "Craft Light Leather ×100 for Caelia: reagents on
+hand for 30".
+
 ## At the bank
 
 When you open your bank and there's something to do, a Courier panel opens beside it (no panel = nothing to fetch

@@ -75,7 +75,10 @@ function R:Order(recipeID, crafts)
             if x.itemID == e.itemID and Utils.SameName(x.requester, CF.me) then o = x end
         end
         local s = o and CF.Crafts:Suggest(o)
-        if s then CF:Print(L["CRAFT_NOTICE"], s.short, e.name, s.prof or "?", CF.Crafts:ReagentsText(s)) end
+        if s then
+            CF:Print(L["CRAFT_NOTICE"], s.short, e.name, s.self and L["CRAFT_YOU"] or s.crafter, s.prof or "?",
+                CF.Crafts:ReagentsText(s))
+        end
     end
     return #placed
 end
