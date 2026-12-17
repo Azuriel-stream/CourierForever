@@ -90,6 +90,19 @@ reagents for the crafter; the order stays open and reads "Kaelen crafts them (N 
 made (Fill at a mailbox, as usual). Kaelen is reminded at login: "Craft Light Leather ×100 for Caelia: reagents on
 hand for 30".
 
+## Routing rules
+
+The **Routes** tab at a mailbox shows what **Send all** would send where, item by item, and why:
+1. your own **Keep in stock** amount stays with you;
+2. other characters' **open orders** come first (oldest first);
+3. an **item rule** ("Silk Cloth → Kaelen"), else a **category rule** ("Herbs → Caelia");
+4. no rule: the character whose saved recipes use the item. If several do, pick one: that becomes an item rule.
+
+Every line has a target dropdown: picking a character (or **Keep here**) saves an item rule. Untick lines you
+don't want sent this time. Category rules are added at the bottom of the tab; × removes a rule. **Send all** sends
+recipient by recipient from the mailbox only (your bags stay as they are), with the usual log; Stop halts it.
+Mail stacks can't be split in the mailbox, so a partial amount brings the rest of that stack into your bags.
+
 ## At the bank
 
 When you open your bank and there's something to do, a Courier panel opens beside it (no panel = nothing to fetch

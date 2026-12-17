@@ -180,8 +180,10 @@ end
 
 ---------------------------------------------------------------------------------------------------
 -- Plan: what sending `wanted` ({ [itemID] = units }) to `recipient` takes. Changes nothing.
+-- opts.mailOnly: only mail attachments, never the bags (routing rules, v0.11.0).
 ---------------------------------------------------------------------------------------------------
-function D:Plan(recipient, wanted)
+function D:Plan(recipient, wanted, opts)
+    local mailOnly = opts and opts.mailOnly
     local plan = {
         recipient = strtrim(recipient or ""), items = {}, count = 0, units = 0,
         stacks = 0, attach = 0, leftovers = 0, leftoverUnits = 0, picks = {},
@@ -190,7 +192,7 @@ function D:Plan(recipient, wanted)
     for itemID, qty in pairs(wanted or {}) do
         local g = CF.Inbox.byID[itemID]
         local inMail = g and g.count or 0
-        local inBags = CF.Inventory:Sendable(itemID)
+        local inBags = mailOnly and 0 or CF.Inventory:Sendable(itemID)
         if qty and qty > 0 and inMail + inBags > 0 then
             qty = math.min(qty, inMail + inBags)
             -- Expiring mail first (it'd be lost), then the bags, then the other mail.
@@ -352,8 +354,9 @@ local function Taken(job)
     return text ~= "" and text or L["NOTHING"]
 end
 
-local function EndJob(text)
+local function EndJob(text, outcome)
     Trace("end: %s", text)
+    D.lastOutcome = outcome or "done" -- "done" / "stopped" (the routing queue goes on only after "done")
     if ticker then ticker:Cancel() end
     ticker = nil
     D.job = nil
@@ -367,7 +370,7 @@ function D:Stop(reason)
     if not job then return end
     ClearCursor() -- a merge move may be on the cursor
     if job.kind == "take" then
-        return EndJob(string.format(L["TAKE_STOPPED"], (tostring(reason):gsub("%.$", "")), Taken(job)))
+        return EndJob(string.format(L["TAKE_STOPPED"], (tostring(reason):gsub("%.$", "")), Taken(job)), "stopped")
     end
     -- Take the items off the unsent mail again (they go back to unlocked in the bags)
     if MailFrame and MailFrame:IsShown() then
@@ -375,7 +378,7 @@ function D:Stop(reason)
             if HasSendMailItem(i) then ClickSendMailItemButton(i, true) end
         end
     end
-    EndJob(string.format(L["JOB_STOPPED"], reason, job.mailsSent))
+    EndJob(string.format(L["JOB_STOPPED"], reason, job.mailsSent), "stopped")
 end
 
 function D:Finish()

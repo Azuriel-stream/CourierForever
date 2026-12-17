@@ -33,6 +33,8 @@ local rows = {}
 local orderRows = {}
 local strips = {}
 local offset, orderOffset = 0, 0
+local orderTotal = 0       -- order rows' entries (stock rules + orders), for the scroll bar
+local UpdateOrders
 local rowsShown = MAX_ROWS
 local visible = {}         -- filtered groups
 local src                  -- the data shown: CF.Inbox (live) or a snapshot view
@@ -250,20 +252,8 @@ local function UpdateRows()
             row:Hide()
         end
     end
-    -- Scroll bar
     local total = #visible
-    local sb = win.scrollBar
-    if total > rowsShown then
-        local track = rowsShown * ROW_H
-        local h = math.max(20, track * rowsShown / total)
-        local y = (track - h) * offset / (total - rowsShown)
-        sb.thumb:SetHeight(h)
-        sb.thumb:ClearAllPoints()
-        sb.thumb:SetPoint("TOP", sb, "TOP", 0, -y)
-        sb:Show()
-    else
-        sb:Hide()
-    end
+    win.scrollBar:Update()
     local empty
     if not src then
         empty = L["NO_SNAPSHOT"]
@@ -365,11 +355,22 @@ local function UpdateFooter()
     UpdateInfo()
     local live = Live()
     local orders = W.tab == "orders"
-    win.liveFooter:SetShown(live and not orders)
-    win.note:SetShown(orders or not live)
-    win.orderBtn:SetShown(not live and not orders and src ~= nil)
+    local routes = W.tab == "routes"
+    win.liveFooter:SetShown(live and not orders and not routes)
+    win.note:SetShown(orders or routes or not live)
+    win.orderBtn:SetShown(not live and not orders and not routes and src ~= nil)
     win.stockBtn:SetShown(win.orderBtn:IsShown() and not OwnSnapshot())
-    win.note:SetPoint("RIGHT", win.note:GetParent(), "RIGHT", win.orderBtn:IsShown() and -136 or -14, 0)
+    win.routeSend:SetShown(routes and live)
+    win.note:SetPoint("RIGHT", win.note:GetParent(), "RIGHT",
+        (win.orderBtn:IsShown() or win.routeSend:IsShown()) and -136 or -14, 0)
+    if routes then
+        local text, s = CF.RoutesUI:FooterText()
+        win.note:SetText(text)
+        local running = CF.Routes.queue ~= nil
+        win.routeSend:SetLabel(running and L["STOP"] or L["ROUTE_SEND"])
+        win.routeSend:SetActive(running or (s ~= nil and s.recipients > 0 and not s.problem and not CF.Dispatcher.job))
+        return
+    end
     if orders then
         win.note:SetText(L["ORDERS_NOTE"])
         return
@@ -465,13 +466,15 @@ local function StockText(x)
     return where ~= "" and string.format(L["STOCK_HAS"], have, where) or string.format(L["STOCK_HAS_NONE"], have)
 end
 
-local function UpdateOrders()
+function UpdateOrders()
     -- minimum stock rules first (settings), then the orders
     local list = {}
     for _, x in ipairs(CF.Stock:List()) do list[#list + 1] = { rule = x } end
     for _, o in ipairs(CF.Orders:All()) do list[#list + 1] = { order = o } end
+    orderTotal = #list
     local maxOffset = math.max(0, #list - ORDER_ROWS)
     if orderOffset > maxOffset then orderOffset = maxOffset end
+    win.orderScroll:Update()
     for i, row in ipairs(orderRows) do
         local entry = list[orderOffset + i]
         local o, x = entry and entry.order, entry and entry.rule
@@ -539,7 +542,7 @@ local function UpdateOrders()
 end
 
 local function PaintTabs()
-    for key, tab in pairs({ items = win.tabItems, orders = win.tabOrders }) do
+    for key, tab in pairs({ items = win.tabItems, orders = win.tabOrders, routes = win.tabRoutes }) do
         local active = W.tab == key
         local c = active and C.selected or (tab.hover and C.hover or { 0, 0, 0, 0 })
         tab.bg:SetColorTexture(c[1], c[2], c[3], c[4])
@@ -548,6 +551,7 @@ local function PaintTabs()
     end
     win.itemsPage:SetShown(W.tab == "items")
     win.ordersPage:SetShown(W.tab == "orders")
+    win.routesPage:SetShown(W.tab == "routes")
 end
 
 function W:Refresh()
@@ -566,6 +570,7 @@ function W:Refresh()
     win.placeButton:Refresh()
     UpdateBanner()
     UpdateOrders()
+    CF.RoutesUI:Update()
     UpdateFooter()
 end
 
@@ -733,56 +738,6 @@ local function SetOffset(n)
     end
 end
 
-local function CursorY(frame)
-    local _, y = GetCursorPosition()
-    if type(y) ~= "number" then return nil end
-    return y / frame:GetEffectiveScale()
-end
-
--- Scroll bar: drag the thumb, or click the track to page up/down.
-local function BuildScrollBar(parent)
-    local sb = CreateFrame("Button", "CourierForeverScrollBar", parent)
-    sb:SetWidth(8)
-    Kit.Fill(sb, C.line)
-    local thumb = CreateFrame("Button", "CourierForeverScrollThumb", sb)
-    thumb:SetWidth(8)
-    thumb.tex = thumb:CreateTexture(nil, "ARTWORK")
-    thumb.tex:SetPoint("TOPLEFT", 1, 0)
-    thumb.tex:SetPoint("BOTTOMRIGHT", -1, 0)
-    thumb.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
-    thumb:SetScript("OnEnter", function(self) self.tex:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1) end)
-    thumb:SetScript("OnLeave", function(self)
-        self.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
-    end)
-    local function DragUpdate(self)
-        local y = CursorY(self)
-        if not y or not self.drag then return end
-        local range = sb:GetHeight() - self:GetHeight()
-        if range <= 0 then return end
-        SetOffset(self.drag.offset + (self.drag.y - y) * (#visible - rowsShown) / range)
-    end
-    thumb:SetScript("OnMouseDown", function(self, button)
-        if button ~= "LeftButton" then return end
-        local y = CursorY(self)
-        if not y then return end
-        self.drag = { y = y, offset = offset }
-        self:SetScript("OnUpdate", DragUpdate)
-    end)
-    local function StopDrag(self)
-        self.drag = nil
-        self:SetScript("OnUpdate", nil)
-    end
-    thumb:SetScript("OnMouseUp", StopDrag)
-    thumb:SetScript("OnHide", StopDrag)
-    sb:SetScript("OnMouseDown", function(self)
-        local y, top = CursorY(self), thumb:GetTop()
-        if not y or not top then return end
-        if y > top then SetOffset(offset - (rowsShown - 1)) else SetOffset(offset + (rowsShown - 1)) end
-    end)
-    sb.thumb = thumb
-    return sb
-end
-
 local function RecipientOptions()
     local list = {}
     for _, r in ipairs(CF.Roster:GetRecipients()) do
@@ -868,12 +823,13 @@ local function Confirm(text, fn)
         StaticPopup_Show(CONFIRM, text, nil, fn)
     end
 end
+W.Confirm = function(_, text, fn) Confirm(text, fn) end -- the Routes tab's rules (UI/Routes.lua)
 
 local function BuildOrderRow(parent, i)
     local row = CreateFrame("Frame", "CourierForeverOrderRow" .. i, parent)
     row:SetHeight(ORDER_ROW_H)
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -10 - (i - 1) * (ORDER_ROW_H + 2))
-    row:SetPoint("RIGHT", parent, "RIGHT", -10, 0)
+    row:SetPoint("RIGHT", parent, "RIGHT", -20, 0) -- room for the scroll bar
     Kit.Fill(row, C.card)
     Kit.Border(row, C.cardBorder)
     row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -1011,6 +967,7 @@ local function Build()
     Kit.HLine(tabBar, -TABS_H + 1, C.line)
     win.tabItems = Tab(tabBar, "items", L["TAB_ITEMS"], 8)
     win.tabOrders = Tab(tabBar, "orders", L["TAB_ORDERS"], 130)
+    win.tabRoutes = Tab(tabBar, "routes", L["TAB_ROUTES"], 252)
 
     -- Items page
     local items = CreateFrame("Frame", nil, win)
@@ -1090,7 +1047,12 @@ local function Build()
     win.empty:SetPoint("TOP", win, "TOP", 0, LIST_TOP - 24)
     win.empty:SetWidth(WIDTH - 60)
     win.empty:SetJustifyH("CENTER")
-    win.scrollBar = BuildScrollBar(items)
+    win.scrollBar = Kit.ScrollBar(items, "CourierForeverScrollBar", {
+        Total = function() return #visible end,
+        Shown = function() return rowsShown end,
+        Offset = function() return offset end,
+        SetOffset = function(n) SetOffset(n) end,
+    })
     items:EnableMouseWheel(true)
     items:SetScript("OnMouseWheel", function(_, delta) SetOffset(offset - delta * 3) end)
 
@@ -1110,7 +1072,27 @@ local function Build()
         orderOffset = math.max(0, orderOffset - delta)
         UpdateOrders()
     end)
+    win.orderScroll = Kit.ScrollBar(ordersPage, "CourierForeverOrderScrollBar", {
+        Total = function() return orderTotal end,
+        Shown = function() return ORDER_ROWS end,
+        Offset = function() return orderOffset end,
+        SetOffset = function(n)
+            orderOffset = math.max(0, math.floor(n + 0.5))
+            UpdateOrders()
+        end,
+    })
+    win.orderScroll:SetPoint("TOPRIGHT", ordersPage, "TOPRIGHT", -7, -10)
+    win.orderScroll:SetHeight(ORDER_ROWS * (ORDER_ROW_H + 2) - 2)
+    win.orderScroll:Hide()
     ordersPage:Hide()
+
+    -- Routes page (v0.11.0, UI/Routes.lua)
+    local routesPage = CreateFrame("Frame", nil, win)
+    routesPage:SetPoint("TOPLEFT", win, "TOPLEFT", 0, -TOP)
+    routesPage:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, FOOTER_H)
+    win.routesPage = routesPage
+    CF.RoutesUI:Build(routesPage)
+    routesPage:Hide()
 
     -- Footer panel
     local footer = CreateFrame("Frame", nil, win)
@@ -1233,6 +1215,14 @@ local function Build()
         if #parts > 0 then CF:Print(L["STOCK_SET"], CF.me or "?", table.concat(parts, ", ")) end
         W:SelectTab("orders")
     end, "CourierForeverStock")
+    win.routeSend = Kit.Button(footer, L["ROUTE_SEND"], 112, function()
+        if CF.Routes.queue then CF.Routes:Stop() else CF.Routes:SendAll() end
+        W:Refresh()
+    end, "CourierForeverRouteSend")
+    win.routeSend:SetHeight(28)
+    win.routeSend:SetPoint("BOTTOMRIGHT", -12, 12)
+    win.routeSend:Hide()
+    Kit.Tooltip(win.routeSend, L["ROUTE_SEND"], L["ROUTE_SEND_TIP"])
     win.stockBtn:SetHeight(28)
     win.stockBtn:SetPoint("BOTTOMRIGHT", -12, 44)
     win.stockBtn:Hide()
@@ -1356,6 +1346,7 @@ function W:OnInitialize()
     CF.Dispatcher:OnChange(function() W:Refresh() end)
     CF.Orders:OnChange(function() W:Refresh() end)
     CF.Stock:OnChange(function() W:Refresh() end)
+    CF.Routes:OnChange(function() W:Refresh() end)
     CF.Inventory:OnChange(function() W:Refresh() end)
     CF:AddCommand("", function() W:Toggle() end)
     CF:AddCommand("auto", function(rest)

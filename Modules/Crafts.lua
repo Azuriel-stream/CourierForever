@@ -24,6 +24,25 @@ function Cr:Known(name)
     return ((CF.db.crafts[Realm()] or {})[name]) or {}
 end
 
+-- Characters (not you) with a saved recipe that uses an item as a reagent, sorted (routing rules, v0.11.0).
+function Cr:Users(itemID)
+    local list = {}
+    for name, profs in pairs(CF.db.crafts[Realm()] or {}) do
+        if not Utils.SameName(name, CF.me) then
+            local uses = false
+            for _, p in pairs(profs) do
+                for _, rec in pairs(p.r or {}) do
+                    if rec.g and rec.g[itemID] then uses = true break end
+                end
+                if uses then break end
+            end
+            if uses then list[#list + 1] = name end
+        end
+    end
+    table.sort(list)
+    return list
+end
+
 -- name's recipe for an item: rec, professionName (or nil).
 function Cr:Recipe(name, itemID)
     for _, p in pairs(self:Known(name)) do

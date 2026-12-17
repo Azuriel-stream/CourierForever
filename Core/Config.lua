@@ -20,6 +20,7 @@ CF.DefaultConfig = {
     stock = {},            -- [realm] = { [fullName] = { [itemID] = minimum stock rule } } (Modules/Stock.lua)
     transit = {},          -- [realm] = { [fullName] = { [itemID] = { n, at } } }: Courier mail not yet seen there
     expiryAlert = true,
+    routes = {},           -- [realm] = { items = { [itemID] = name }, cats = { [category] = name } } (Modules/Routes.lua)
     crafts = {},           -- [realm] = { [fullName] = { [professionID] = learned item recipes } } (Modules/Crafts.lua)    -- at login, list mail expiring soon on any character
     nextOrderId = 0,
     minimap = { angle = 200, hide = false },

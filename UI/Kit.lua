@@ -200,6 +200,73 @@ function Kit.Check(parent, name, onClick)
     return b
 end
 
+local function CursorY(frame)
+    local _, y = GetCursorPosition()
+    if type(y) ~= "number" then return nil end
+    return y / frame:GetEffectiveScale()
+end
+
+-- Thin scroll bar: drag the thumb, or click the track to page up/down. The caller sets its height and position.
+-- model: Total() entries, Shown() rows visible, Offset() first entry shown (0-based), SetOffset(n) (clamps itself).
+-- sb:Update() sizes the thumb and shows the bar only when there is more than fits. Thumb: name .. "Thumb".
+function Kit.ScrollBar(parent, name, model)
+    local sb = CreateFrame("Button", name, parent)
+    sb:SetWidth(8)
+    Kit.Fill(sb, C.line)
+    local thumb = CreateFrame("Button", name and (name:gsub("Bar$", "") .. "Thumb"), sb)
+    thumb:SetWidth(8)
+    thumb.tex = thumb:CreateTexture(nil, "ARTWORK")
+    thumb.tex:SetPoint("TOPLEFT", 1, 0)
+    thumb.tex:SetPoint("BOTTOMRIGHT", -1, 0)
+    thumb.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
+    thumb:SetScript("OnEnter", function(self) self.tex:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1) end)
+    thumb:SetScript("OnLeave", function(self)
+        self.tex:SetColorTexture(C.goldDim[1], C.goldDim[2], C.goldDim[3], C.goldDim[4])
+    end)
+    local function DragUpdate(self)
+        local y = CursorY(self)
+        if not y or not self.drag then return end
+        local range = sb:GetHeight() - self:GetHeight()
+        if range <= 0 then return end
+        model.SetOffset(self.drag.offset + (self.drag.y - y) * (model.Total() - model.Shown()) / range)
+    end
+    thumb:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" then return end
+        local y = CursorY(self)
+        if not y then return end
+        self.drag = { y = y, offset = model.Offset() }
+        self:SetScript("OnUpdate", DragUpdate)
+    end)
+    local function StopDrag(self)
+        self.drag = nil
+        self:SetScript("OnUpdate", nil)
+    end
+    thumb:SetScript("OnMouseUp", StopDrag)
+    thumb:SetScript("OnHide", StopDrag)
+    sb:SetScript("OnMouseDown", function(self)
+        local y, top = CursorY(self), thumb:GetTop()
+        if not y or not top then return end
+        local page = math.max(1, model.Shown() - 1)
+        model.SetOffset(model.Offset() + (y > top and -page or page))
+    end)
+    sb.thumb = thumb
+    function sb:Update()
+        local total, shown = model.Total(), model.Shown()
+        if total <= shown then
+            self:Hide()
+            return
+        end
+        local track = self:GetHeight()
+        local h = math.max(20, track * shown / total)
+        local y = (track - h) * model.Offset() / (total - shown)
+        thumb:SetHeight(h)
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOP", self, "TOP", 0, -y)
+        self:Show()
+    end
+    return sb
+end
+
 -- Small × from two rotated lines (the clear button of a search box).
 local function Cross(parent, c)
     local lines = {}
