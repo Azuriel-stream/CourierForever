@@ -56,7 +56,8 @@ expiring) and addresses the mail; you press Send. If that character's bank holds
 ("30 in your bank: fetch it first").
 Any Courier mail of the item to the requester counts; a partial fill leaves the rest open for the next mailbox.
 The requester hears about progress and completion at its next login. The **Orders** tab lists every open order
-with its progress and who holds the items where (mail, bags, bank), and cancels orders.
+with its progress and who holds the items where (mail, bags, bank), and cancels orders: **×** asks first;
+**Shift-click ×** removes at once.
 
 ### Keep in stock
 

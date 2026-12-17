@@ -120,7 +120,20 @@ return function(_, t)
     w:Slash("/courier")
     CF.Window:SelectTab("orders")
     w.env.CourierForeverOrderRow1Cancel:Click()
-    t.eq(#CF.Orders:All(), 0, "cancel removes the order")
+    t.eq(#CF.Orders:All(), 1, "× asks first: the order is still there")
+    t.eq(#w.popups, 1, "confirmation shown")
+    t.ok(w.popups[1].text:find("Raptor Egg %(0 / 10%)"), "it names the order: " .. w.popups[1].text)
+    table.remove(w.popups) -- Keep: nothing happens
+    t.eq(#CF.Orders:All(), 1, "Keep leaves it")
+    w.env.CourierForeverOrderRow1Cancel:Click()
+    H.AcceptPopup(w)
+    t.eq(#CF.Orders:All(), 0, "Remove cancels the order")
+    CF.Orders:Add({ itemID = EGG, name = "Raptor Egg" }, 10)
+    w.shift = true
+    w.env.CourierForeverOrderRow1Cancel:Click()
+    w.shift = false
+    t.eq(#w.popups, 0, "Shift-click: no confirmation")
+    t.eq(#CF.Orders:All(), 0, "Shift-click cancels at once")
     t.eq(#w.violations, 0, "no violations")
 
     ---------------------------------------------------------------- Rules

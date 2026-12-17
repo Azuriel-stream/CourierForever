@@ -851,6 +851,24 @@ local function Tab(parent, key, text, x)
     return tab
 end
 
+-- Removing an order or a stock rule asks first (user, 2026-12-17); Shift-click removes at once.
+local CONFIRM = "COURIER_FOREVER_REMOVE"
+StaticPopupDialogs[CONFIRM] = {
+    text = "%s",
+    button1 = L["CONFIRM_REMOVE"],
+    button2 = L["CONFIRM_KEEP"],
+    OnAccept = function(_, data) if type(data) == "function" then data() end end,
+    timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+
+local function Confirm(text, fn)
+    if IsShiftKeyDown() then
+        fn()
+    else
+        StaticPopup_Show(CONFIRM, text, nil, fn)
+    end
+end
+
 local function BuildOrderRow(parent, i)
     local row = CreateFrame("Frame", "CourierForeverOrderRow" .. i, parent)
     row:SetHeight(ORDER_ROW_H)
@@ -897,10 +915,14 @@ local function BuildOrderRow(parent, i)
     end)
     row.craft:HookScript("OnLeave", function() GameTooltip:Hide() end)
     row.cancel = Kit.Button(row, "", 22, function()
-        if row.rule then
-            CF.Stock:Remove(row.rule.owner, row.rule.itemID)
-        elseif row.order then
-            CF.Orders:Cancel(row.order.id)
+        local x, o = row.rule, row.order
+        if x then
+            Confirm(string.format(L["CONFIRM_RULE"], x.rule.name or "?", x.rule.qty, x.owner),
+                function() CF.Stock:Remove(x.owner, x.itemID) end)
+        elseif o then
+            local text = string.format(L["CONFIRM_ORDER"], o.requester, o.name or "?", o.filled, o.qty)
+            if o.craftBy then text = text .. "\n" .. string.format(L["CONFIRM_ORDER_CRAFT"], o.craftBy) end
+            Confirm(text, function() CF.Orders:Cancel(o.id) end)
         end
     end, "CourierForeverOrderRow" .. i .. "Cancel")
     row.cancel:SetHeight(22)
@@ -911,6 +933,7 @@ local function BuildOrderRow(parent, i)
     row.cancel:HookScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(row.cancelTip or L["ORDER_CANCEL_TIP"])
+        GameTooltip:AddLine(L["CONFIRM_SHIFT_TIP"], 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
     row.cancel:HookScript("OnLeave", function() GameTooltip:Hide() end)

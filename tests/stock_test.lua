@@ -156,6 +156,8 @@ return function(_, t)
     CF.Window:SelectTab("orders")
     t.eq(w.env.CourierForeverOrderRow1.progress:GetText(), "40 / 40", "rule row: 40 / 40")
     w.env.CourierForeverOrderRow1Cancel:Click()
+    t.eq(#CF.Stock:List(), 1, "× on a rule asks first")
+    t.ok(H.AcceptPopup(w):find("Stop keeping Silk Cloth ×40 in stock"), "confirmation names the rule")
     t.eq(#CF.Stock:List(), 0, "rule removed")
     t.eq(#CF.Orders:Open(), 1, "its order stays")
 

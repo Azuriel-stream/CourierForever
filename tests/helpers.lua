@@ -284,6 +284,13 @@ function H.Install(s, opts)
     end
 
     -- Blizzard's mail frame: two pages switched by the tabs
+    -- Confirmation popups are recorded (H.AcceptPopup runs the shown one); Shift is up unless s.shift is set
+    s.popups = {}
+    env.StaticPopup_Show = function(which, a1, a2, data)
+        table.insert(s.popups, { which = which, text = a1, text2 = a2, data = data })
+    end
+    env.IsShiftKeyDown = function() return s.shift == true end
+
     env.MailFrame = s:CreateFrame("Frame", "MailFrame")
     env.MailFrame:Hide()
     env.InboxFrame = s:CreateFrame("Frame", "InboxFrame", env.MailFrame)
@@ -296,6 +303,15 @@ function H.Install(s, opts)
     env.MailFrameTab2 = s:CreateFrame("Button", "MailFrameTab2", env.MailFrame)
     env.MailFrameTab2:SetScript("OnClick", function() env.InboxFrame:Hide(); env.SendMailFrame:Show() end)
     return m
+end
+
+-- Press the first button of the newest confirmation popup; returns its text.
+function H.AcceptPopup(s)
+    local p = table.remove(s.popups)
+    if not p then return nil end
+    local d = s.env.StaticPopupDialogs[p.which]
+    d.OnAccept(nil, p.data)
+    return p.text
 end
 
 function H.OpenMailbox(s)
