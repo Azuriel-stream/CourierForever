@@ -58,6 +58,19 @@ Any Courier mail of the item to the requester counts; a partial fill leaves the 
 The requester hears about progress and completion at its next login. The **Orders** tab lists every open order
 with its progress and who holds the items where (mail, bags, bank), and cancels orders.
 
+## At the bank
+
+When you open your bank and there's something to do, a Courier panel opens beside it (no panel = nothing to fetch
+or store; its X closes it until your next visit):
+- **Take out of the bank:** what other characters' open orders still need from this bank (beyond what your bags and
+  mailbox already hold), plus items you marked yourself. To mark items: open Courier away from a mailbox, pick your
+  own character, tick items in your bank, set amounts, press **Pull at bank**. **Take** per item or **Take all**
+  moves the exact amount into your bags (split off a stack if needed, topping up stacks you already carry). The
+  panel says how many free bag slots that needs; bank slots holding these items, and their page tabs, get a gold
+  frame.
+- **Put away:** tops up what the bank already holds: those items move from your bags onto the bank's stacks, then
+  into free bank slots. Never soulbound items, never what an open order still needs, never what you just took out.
+
 ## Commands
 
 | Command | What it does |
@@ -70,6 +83,7 @@ with its progress and who holds the items where (mail, bags, bank), and cancels 
 | `/courier gold` | gold per character on this realm |
 | `/courier tooltip on` / `off` | who holds an item, and where, in item tooltips (default on) |
 | `/courier log` | the last send or take, step by step (for bug reports) |
+| `/courier banklog` | the last bank take-out or put-away, step by step |
 | `/courier status` | version and settings |
 | `/courier debug` | last blocked action (for bug reports) |
 

@@ -16,8 +16,10 @@ Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in t
 | `Modules/Inventory.lua` | bags (login, `BAG_UPDATE_DELAYED`, logout), bank (only while open; a 0-slot read is never saved), gold; live view at a mailbox (inbox + sendable bags); holdings index for tooltips/orders; item tooltip hook (`TooltipDataProcessor`) |
 | `Modules/Dispatcher.lua` | plan (checks) + the send job; `OnMailSent(fn(recipient, items))` after each mail |
 | `Modules/Orders.lua` | standing orders: add (merges), fill offers per requester at a mailbox, delivery counting, login reports |
+| `Modules/Bank.lua` | v0.7.0, while the bank is open: pull list (others' open orders this bank can fill beyond bags + own mailbox, plus picks `db.pulls[realm][name]`), put-away list (top-up of items the bank holds, minus taken-out-this-visit, order needs and picks), move job (one split/pickup + drop per tick, waits until both slots unlock, ≤ 3 s), highlight slots |
 | `UI/Kit.lua` | Bulwark's look (same author): palette, fills, gold lines, buttons, checkboxes, edit boxes, dropdown lists |
 | `UI/Window.lua` | live mode (docked to `MailFrame` / `OpenMailFrame`, send) and snapshot mode (anywhere, read-only, character picker) |
+| `UI/BankPanel.lua` | panel docked right of `BankFrame` (past its page tabs) while there's something to do; gold frames over `BankFrame.BankPanel` item buttons and page tabs, re-laid after Blizzard rebuilds them (`hooksecurefunc` on `GenerateItemSlotsForSelectedTab` / `RefreshPageTabs`) |
 | `UI/Minimap.lua` | minimap button (opens the window anywhere) |
 
 ## Send job (Dispatcher)

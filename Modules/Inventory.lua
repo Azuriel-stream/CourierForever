@@ -17,11 +17,20 @@ Inv.BAGS = { 0, 1, 2, 3, 4, 5 }  -- backpack, 4 bags, reagent bag (0 slots if no
 local BANK_FIRST, BANK_LAST = 6, 14 -- Enum.BagIndex.CharacterBankTab_1..9 [docs]; 6 = the 48-slot bank [in-game]
 Inv.bankOpen = false
 Inv.listeners = {}
+Inv.bankListeners = {}  -- fn(open) when the bank opens / closes (Modules/Bank.lua)
 
 local frame
 local index, indexAt   -- holdings index, rebuilt when something was saved (or after a minute: mail expiry)
 
 function Inv:OnChange(fn) table.insert(self.listeners, fn) end
+function Inv:OnBank(fn) table.insert(self.bankListeners, fn) end
+
+local function CallBank(open)
+    for _, fn in ipairs(Inv.bankListeners) do
+        local ok, err = pcall(fn, open)
+        if not ok then CF:Print("|cffFF4444Error:|r %s", tostring(err)) end
+    end
+end
 
 local function Notify()
     index = nil
@@ -363,15 +372,18 @@ end
 local BANKER = { [8] = true, [67] = true } -- Enum.PlayerInteractionType Banker, CharacterBanker [docs]
 
 local function BankOpened()
+    local was = Inv.bankOpen -- BANKFRAME_OPENED and the interaction manager both report it
     Inv.bankOpen = true
     Inv:SaveBank()
     C_Timer.After(0.5, function() Inv:SaveBank() end) -- contents may arrive a moment after the frame
+    if not was then CallBank(true) end
 end
 
 local function BankClosed()
     if not Inv.bankOpen then return end
     Inv:SaveBank() -- skipped if the client already dropped the contents
     Inv.bankOpen = false
+    CallBank(false)
 end
 
 local redraw = false

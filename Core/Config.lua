@@ -15,6 +15,8 @@ CF.DefaultConfig = {
     items = {},            -- [itemID] = name, link, icon, quality, category (offline views)
     tooltipCounts = true,  -- item tooltips list who holds the item where
     place = "ALL",         -- last place filter (everywhere / mailbox / bags / bank)
+    pulls = {},            -- [realm] = { [fullName] = { [itemID] = units to take out of the bank } } (Modules/Bank.lua)
+    bankTrace = {},        -- the last bank take / put away, step by step (/courier banklog)
     nextOrderId = 0,
     minimap = { angle = 200, hide = false },
     browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it

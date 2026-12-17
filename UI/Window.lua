@@ -39,12 +39,18 @@ local src                  -- the data shown: CF.Inbox (live) or a snapshot view
 W.selected = {}            -- [itemID] = units to send or take (live)
 W.takeGold = false         -- the Gold row is ticked (live; Take only)
 W.orderSel = {}            -- [itemID] = units to order (snapshot)
+W.pullSel = {}             -- [itemID] = units to take out of your own bank next visit (own snapshot; v0.7.0)
 W.viewChar = nil           -- whose snapshot is shown away from a mailbox (or CF.Snapshot.ALL)
 W.tab = "items"
 local PLACES = { "mail", "bags", "bank" }
 
 local function Live() return CF.Inbox.isOpen end
-local function Sel() return Live() and W.selected or W.orderSel end
+local OwnSnapshot
+local function Sel()
+    if Live() then return W.selected end
+    if OwnSnapshot() then return W.pullSel end
+    return W.orderSel
+end
 
 -- Data for this refresh: the live inbox, or the chosen character's snapshot (days recomputed from now).
 local function Resolve()
@@ -74,9 +80,17 @@ local function Ago(at)
     return string.format(L["AGO_DAYS"], math.floor(s / 86400))
 end
 
--- Snapshot of the logged-in character's own mailbox: nothing to order from there.
-local function OwnSnapshot()
+-- Snapshot of the logged-in character's own mailbox: nothing to order from there; its bank items can be marked to
+-- take out at the next bank visit (Pull at bank).
+function OwnSnapshot()
     return src ~= nil and not src.isAll and Utils.SameName(src.owner, CF.me)
+end
+
+-- Units of your own bank a row can be marked for (own snapshot only; not soulbound: those never leave the bank).
+local function BankUnits(g)
+    if not g or type(g.itemID) ~= "number" then return 0 end
+    local h = CF.Inventory:Holdings(g.itemID)[CF.me]
+    return h and h.bankFree or 0
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -142,7 +156,14 @@ local function CleanSelection()
 end
 
 local function Selectable()
-    return Live() or (src ~= nil and not OwnSnapshot())
+    return Live() or src ~= nil
+end
+
+-- This row can be ticked (own snapshot: only what's in your bank).
+local function RowSelectable(g)
+    if not Selectable() or not g then return false end
+    if not Live() and OwnSnapshot() then return BankUnits(g) > 0 end
+    return true
 end
 
 local function IsTicked(g)
@@ -165,7 +186,7 @@ end
 
 local function PaintRow(row)
     local g = row.group
-    local sel = g and Selectable() and IsTicked(g)
+    local sel = g and RowSelectable(g) and IsTicked(g)
     local urgent = g and g.urgent > 0
     if sel then
         row.bg:SetColorTexture(C.selected[1], C.selected[2], C.selected[3], C.selected[4])
@@ -204,8 +225,9 @@ local function UpdateRows()
                 end
             end
             row.where:SetText(#where > 0 and table.concat(where, ", ") or "")
-            local sel = selectable and IsTicked(g)
-            row.check:SetShown(selectable)
+            local canTick = RowSelectable(g)
+            local sel = canTick and IsTicked(g)
+            row.check:SetShown(canTick)
             row.check:SetChecked(sel ~= nil and sel ~= false)
             if sel and not g.isGold then
                 row.qty:Show()
@@ -359,7 +381,8 @@ local function UpdateFooter()
         else
             win.note:SetText(string.format(L["ORDER_NOTE"], CF.me or "?"))
         end
-        win.orderBtn:SetActive(next(W.orderSel) ~= nil and not OwnSnapshot())
+        win.orderBtn:SetLabel(OwnSnapshot() and L["PULL_BTN"] or L["ORDER_BTN"])
+        win.orderBtn:SetActive(next(Sel()) ~= nil)
         return
     end
     local job = CF.Dispatcher.job
@@ -508,7 +531,11 @@ local function Select(g, on)
     end
     local sel = Sel()
     if on then
-        sel[g.itemID] = sel[g.itemID] or g.shown or g.count
+        if not Live() and OwnSnapshot() then
+            sel[g.itemID] = sel[g.itemID] or BankUnits(g)
+        else
+            sel[g.itemID] = sel[g.itemID] or g.shown or g.count
+        end
     else
         sel[g.itemID] = nil
     end
@@ -601,7 +628,12 @@ local function BuildRow(parent, i)
         local n = tonumber(self:GetText())
         if n and n > 0 then
             -- Sending is capped by what's in the mailbox; an order may ask for more than is there now.
-            Sel()[row.group.itemID] = Live() and math.min(n, row.group.count) or n
+            if Live() then
+                n = math.min(n, row.group.count)
+            elseif OwnSnapshot() then
+                n = math.min(n, BankUnits(row.group))
+            end
+            Sel()[row.group.itemID] = n
             UpdateFooter()
         end
     end)
@@ -628,7 +660,7 @@ local function BuildRow(parent, i)
     row.name:SetWordWrap(false)
 
     row:SetScript("OnClick", function()
-        if row.group and Selectable() then
+        if row.group and RowSelectable(row.group) then
             Select(row.group, not IsTicked(row.group))
             W:Refresh()
         end
@@ -1036,6 +1068,18 @@ local function Build()
     win.note:SetJustifyV("TOP")
     win.note:SetSpacing(3)
     win.orderBtn = Kit.Button(footer, L["ORDER_BTN"], 112, function()
+        if OwnSnapshot() then
+            local parts = {}
+            for id, qty in pairs(W.pullSel) do
+                local g = src and src.byID[id]
+                parts[#parts + 1] = string.format("%s ×%d", g and g.name or ("item " .. id), qty)
+            end
+            table.sort(parts)
+            if CF.Bank:AddPicks(W.pullSel) > 0 then CF:Print(L["PULL_MARKED"], table.concat(parts, ", ")) end
+            W.pullSel = {}
+            W:Refresh()
+            return
+        end
         local placed = {}
         local names = {}
         for id, qty in pairs(W.orderSel) do
