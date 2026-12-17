@@ -4,15 +4,18 @@
 local H = {}
 
 H.SILK, H.TIN, H.FADE, H.BOX = 4306, 2771, 3818, 4634
-H.NAMES = { [4306] = "Silk Cloth", [2771] = "Tin Ore", [3818] = "Fadeleaf", [4634] = "Iron Lockbox" }
-H.STACK = { [4306] = 20, [2771] = 20, [3818] = 20, [4634] = 1 }
+H.FEATHER, H.CLAW = 4776, 8146 -- small stacks [data: ItemSparse Stackable 10 / 5]
+H.NAMES = { [4306] = "Silk Cloth", [2771] = "Tin Ore", [3818] = "Fadeleaf", [4634] = "Iron Lockbox",
+            [4776] = "Long Tail Feather", [8146] = "Wicked Claw" }
+H.STACK = { [4306] = 20, [2771] = 20, [3818] = 20, [4634] = 1, [4776] = 10, [8146] = 5 }
 H.CLASS = { [4306] = { 7, 5 }, [2771] = { 7, 7 }, [3818] = { 7, 9 }, [4634] = { 15, 0 } }
 H.ME = "Banky Vault"
 
 local function Link(id) return "|cffffffff|Hitem:" .. id .. "::::::::60:::::|h[" .. H.NAMES[id] .. "]|h|r" end
 
 -- opts: mails = { { days =, cod =, gm =, money =, items = { {id, count}, ... } }, ... }, slots = backpack size,
---       bagItems = { {id, count}, ... }, money = copper, takeFails = true (server refuses takes)
+--       bagItems = { {id, count, bound}, ... }, money = copper, takeFails = true (server refuses takes),
+--       bank = { [bagIndex] = { size =, items = { {id, count, bound}, ... } } } (readable only while open)
 function H.Install(s, opts)
     opts = opts or {}
     local env = s.env
@@ -33,20 +36,27 @@ function H.Install(s, opts)
         table.insert(m.mails, mail)
     end
     for b = 0, 4 do m.bags[b] = { size = (b == 0) and (opts.slots or 16) or 0 } end
+    m.bankOpen = false
+    for b, def in pairs(opts.bank or {}) do
+        m.bags[b] = { size = def.size or 28, bank = true }
+        for slot, it in ipairs(def.items or {}) do m.bags[b][slot] = { id = it[1], count = it[2], bound = it[3] } end
+    end
 
-    local function Place(id, count)
+    -- A taken mail stack joins a partial stack only if it fits there whole, else it takes a free slot
+    -- [in-game, user 2026-12-08: taken stacks end up as 12, 17, 16, 9 of a 20-stack item].
+    local function Place(id, count, bound)
         local bag = m.bags[0]
-        for slot = 1, bag.size do                 -- top up partial stacks first, like the client
+        for slot = 1, bag.size do
             local st = bag[slot]
-            if st and st.id == id and not st.locked and st.count < H.STACK[id] then
-                local add = math.min(count, H.STACK[id] - st.count)
-                st.count, count = st.count + add, count - add
-                if count == 0 then return true end
+            if st and st.id == id and not st.locked and not st.bound == not bound
+                and st.count + count <= H.STACK[id] then
+                st.count = st.count + count
+                return true
             end
         end
         for slot = 1, bag.size do
             if not bag[slot] then
-                bag[slot] = { id = id, count = count }
+                bag[slot] = { id = id, count = count, bound = bound }
                 local used = 0
                 for k = 1, bag.size do if bag[k] then used = used + 1 end end
                 m.maxUsed = math.max(m.maxUsed or 0, used)
@@ -55,7 +65,7 @@ function H.Install(s, opts)
         end
         return false
     end
-    for _, it in ipairs(opts.bagItems or {}) do Place(it[1], it[2]) end
+    for _, it in ipairs(opts.bagItems or {}) do Place(it[1], it[2], it[3]) end
     H.Place = Place
 
     env.GetInboxNumItems = function() return #m.mails, math.max(#m.mails, opts.total or 0) end
@@ -150,7 +160,8 @@ function H.Install(s, opts)
     }
     env.CheckInbox = function() m.checks = m.checks + 1 end
 
-    env.C_Container.GetContainerNumSlots = function(b) return m.bags[b] and m.bags[b].size or 0 end
+    local function Readable(b) return m.bags[b] ~= nil and (not m.bags[b].bank or m.bankOpen) end
+    env.C_Container.GetContainerNumSlots = function(b) return Readable(b) and m.bags[b].size or 0 end
     env.C_Container.GetContainerNumFreeSlots = function(b)
         local bag, n = m.bags[b], 0
         if not bag then return 0, 0 end
@@ -158,13 +169,49 @@ function H.Install(s, opts)
         return n, 0
     end
     env.C_Container.GetContainerItemInfo = function(b, slot)
-        local st = m.bags[b] and m.bags[b][slot]
+        local st = Readable(b) and m.bags[b][slot]
         if not st then return nil end
-        return { itemID = st.id, stackCount = st.count, isLocked = st.locked or false, hyperlink = Link(st.id) }
+        return { itemID = st.id, stackCount = st.count, isLocked = st.locked or false, hyperlink = Link(st.id),
+                 isBound = st.bound or false, itemName = H.NAMES[st.id], iconFileID = 1000 + st.id, quality = 1 }
+    end
+    m.moves = {}
+    -- With an item on the cursor: drop it there. An empty slot takes it; the same item merges if it all fits
+    -- (both stacks stay locked a moment, like the client); anything else does nothing (the item stays on the cursor).
+    local function Drop(b, slot)
+        local c, bag = m.cursor, m.bags[b]
+        local st = bag and bag[slot]
+        local src = c.st
+        if st == src then
+            env.ClearCursor()
+            return
+        end
+        if not st then
+            bag[slot] = { id = src.id, count = c.count, bound = src.bound, locked = true }
+            st = bag[slot]
+        elseif st.id == src.id and not st.locked and not st.bound == not src.bound
+            and st.count + c.count <= H.STACK[st.id] then
+            st.count = st.count + c.count
+            st.locked = true
+        else
+            return
+        end
+        src.count = src.count - c.count
+        if src.count <= 0 then
+            for bb, bg in pairs(m.bags) do
+                for k = 1, bg.size do if bg[k] == src then bg[k] = nil end end
+            end
+        end
+        table.insert(m.moves, { to = { b, slot }, count = c.count })
+        m.cursor = nil
+        env.C_Timer.After(0.2, function()
+            src.locked, st.locked = false, false
+            s:Fire("BAG_UPDATE_DELAYED")
+        end)
     end
     env.C_Container.PickupContainerItem = function(b, slot)
-        local st = m.bags[b] and m.bags[b][slot]
-        if m.cursor or not st or st.locked then return end
+        if m.cursor then return Drop(b, slot) end
+        local st = Readable(b) and m.bags[b][slot]
+        if not st or st.locked then return end
         st.locked = true
         m.cursor = { st = st, count = st.count }
     end
@@ -178,13 +225,18 @@ function H.Install(s, opts)
         if m.cursor then m.cursor.st.locked = false end
         m.cursor = nil
     end
+    env.C_Bank = {
+        CanViewBank = function(kind) return kind == 0 and m.bankOpen end,
+        FetchBankLockedReason = function() return nil end,
+    }
     env.CursorHasItem = function() return m.cursor ~= nil end
     env.ClickSendMailItemButton = function(i, clear)
         if clear then
             if m.attach[i] then m.attach[i].st.locked = false end
             m.attach[i] = nil
         elseif m.cursor and not m.attach[i] then
-            m.attach[i] = m.cursor
+            -- Like the client: a split on the cursor attaches the whole stack it came from [in-game 2026-12-08]
+            m.attach[i] = { st = m.cursor.st, count = m.cursor.st.count }
             m.cursor = nil
         end
     end
@@ -202,22 +254,30 @@ function H.Install(s, opts)
         end
         table.insert(m.sent, { to = to, subject = subject, items = items, stacks = price / 30 })
         m.pending = true
+        -- Like the live client: MAIL_SEND_SUCCESS comes while the sent stacks are still in their bag slots; they
+        -- leave a moment later [in-game 2026-12-17]. opts.sentStuck keeps them there (never leave).
+        local sent = m.attach
+        m.attach = {}
         env.C_Timer.After(0.5, function()
             m.pending = false
-            for _, a in pairs(m.attach) do
+            m.money = m.money - price
+            s:Fire("MAIL_SEND_SUCCESS")
+        end)
+        if opts.sentStuck then return end
+        env.C_Timer.After(0.8, function()
+            for _, a in pairs(sent) do
                 a.st.count = a.st.count - a.count
                 a.st.locked = false
                 if a.st.count <= 0 then
                     for slot = 1, m.bags[0].size do if m.bags[0][slot] == a.st then m.bags[0][slot] = nil end end
                 end
             end
-            m.attach = {}
-            m.money = m.money - price
-            s:Fire("MAIL_SEND_SUCCESS")
+            s:Fire("BAG_UPDATE_DELAYED")
         end)
     end
 
     env.C_Item.GetItemMaxStackSizeByID = function(id) return H.STACK[id] end
+    env.C_Item.GetItemFamily = function() return 0 end
     env.C_Item.GetItemInfoInstant = function(id)
         local c = H.CLASS[id] or { 15, 0 }
         return id, "", "", "", 1000 + id, c[1], c[2]
@@ -244,6 +304,28 @@ function H.OpenMailbox(s)
     s:Fire("MAIL_SHOW")
     s:Fire("MAIL_INBOX_UPDATE")
     s:Advance(0.2)
+end
+
+function H.OpenBank(s)
+    s.mailbox.bankOpen = true
+    s:Fire("BANKFRAME_OPENED")
+    s:Advance(0.6)
+end
+
+function H.CloseBank(s)
+    s:Fire("BANKFRAME_CLOSED")
+    s.mailbox.bankOpen = false
+end
+
+-- Stacks of an item in the backpack, sorted: { 12, 17, ... }
+function H.Stacks(m, id)
+    local list = {}
+    for slot = 1, m.bags[0].size do
+        local st = m.bags[0][slot]
+        if st and st.id == id then list[#list + 1] = st.count end
+    end
+    table.sort(list)
+    return list
 end
 
 function H.CloseMailbox(s)

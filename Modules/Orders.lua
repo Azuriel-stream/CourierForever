@@ -62,33 +62,65 @@ function O:Cancel(id)
     Notify()
 end
 
--- At a mailbox: open orders of other characters that this mailbox can (partly) fill, grouped by requester.
--- { { requester =, items = { { order =, remaining =, here = }, ... } }, ... }
+-- What this character could fill an order from: here = mailbox + bags (sendable now), bank = its own bank as last
+-- seen (not soulbound; it has to be fetched first).
+function O:Sources(itemID)
+    local g = CF.Inbox.isOpen and CF.Inbox.byID[itemID]
+    local here = (g and g.count or 0) + CF.Inventory:Sendable(itemID)
+    local h = CF.me and CF.Inventory:Holdings(itemID)[CF.me]
+    return here, h and h.bankFree or 0
+end
+
+-- At a mailbox: open orders of other characters that this character can (partly) fill from the mailbox and its
+-- bags, or that its bank holds, grouped by requester.
+-- { { requester =, items = { { order =, remaining =, here =, bank = }, ... }, here = total here }, ... }
 function O:ForHere()
     if not CF.Inbox.isOpen then return {} end
     local byReq, list = {}, {}
     for _, o in ipairs(self:Open()) do
-        local g = CF.Inbox.byID[o.itemID]
-        if g and not Utils.SameName(o.requester, CF.me) then
+        local here, bank = self:Sources(o.itemID)
+        if (here > 0 or bank > 0) and not Utils.SameName(o.requester, CF.me) then
             local r = byReq[o.requester]
             if not r then
                 r = { requester = o.requester, items = {} }
                 byReq[o.requester] = r
                 list[#list + 1] = r
             end
-            r.items[#r.items + 1] = { order = o, remaining = self:Remaining(o), here = g.count }
+            r.items[#r.items + 1] = { order = o, remaining = self:Remaining(o), here = here, bank = bank }
+            r.here = (r.here or 0) + here
         end
     end
     return list
 end
 
--- "Small Egg ×15 (25 here), Raptor Egg ×10 (4 here)"
+-- "Small Egg ×15 (25 here), Raptor Egg ×10 (4 here, 30 in your bank)"
 function O:Describe(r)
     local parts = {}
     for _, it in ipairs(r.items) do
-        parts[#parts + 1] = string.format(L["ORDER_ITEM_HERE"], it.order.name, it.remaining, it.here)
+        if it.bank > 0 and it.here > 0 then
+            parts[#parts + 1] = string.format(L["ORDER_ITEM_HERE_BANK"], it.order.name, it.remaining, it.here, it.bank)
+        elseif it.bank > 0 then
+            parts[#parts + 1] = string.format(L["ORDER_ITEM_BANK"], it.order.name, it.remaining, it.bank)
+        else
+            parts[#parts + 1] = string.format(L["ORDER_ITEM_HERE"], it.order.name, it.remaining, it.here)
+        end
     end
     return table.concat(parts, ", ")
+end
+
+-- "you (bank 20) · Culter Vault (mail 20, bank 40)": who holds an order's item, the requester first.
+function O:HeldText(o)
+    local mine, others = nil, {}
+    for _, x in ipairs(CF.Inventory:HoldersList(o.itemID)) do
+        local where = CF.Inventory:Describe(x.h):gsub(" · ", ", ")
+        if Utils.SameName(x.name, o.requester) then
+            mine = string.format(L["HELD_OWN"], x.name, where)
+        else
+            others[#others + 1] = string.format("%s (%s)", x.name, where)
+        end
+    end
+    if mine then table.insert(others, 1, mine) end
+    return #others > 0 and table.concat(others, " · ") or nil
 end
 
 -- A Courier mail went out: count it toward the recipient's open orders.

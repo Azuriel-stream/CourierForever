@@ -79,6 +79,26 @@ return function(_, t)
     w.env.CourierForeverSelectAll:Click()
     t.ok(next(CF.Window.selected) == nil, "untick all")
 
+    -- The All box follows the list [user, 2026-12-17]: All under "Expiring soon", then the category back to All
+    local all = w.env.CourierForeverSelectAll
+    w.env.CourierForeverDB.category = "EXPIRING"
+    CF.Window:Refresh()
+    t.ok(H.Row(w, H.SILK) and not H.Row(w, H.TIN), "Expiring soon shows silk only")
+    all:Click()
+    t.ok(all:GetChecked(), "All ticked: every expiring row is ticked")
+    w.env.CourierForeverDB.category = "ALL"
+    CF.Window:Refresh()
+    t.ok(not all:GetChecked(), "category back to All: the box clears (tin, fadeleaf, lockbox aren't ticked)")
+    all:Click()
+    t.ok(all:GetChecked() and CF.Window.selected[H.TIN] == 10 and CF.Window.selected[H.SILK] == 35,
+        "next click ticks the rest, not unticks")
+    H.Row(w, H.TIN).check:Click()
+    t.ok(not all:GetChecked(), "unticking one row clears the box")
+    H.Row(w, H.TIN).check:Click()
+    t.ok(all:GetChecked(), "ticking it again fills the box")
+    all:Click()
+    t.ok(next(CF.Window.selected) == nil and not all:GetChecked(), "untick all again")
+
     H.CloseMailbox(w)
     t.ok(not win:IsShown(), "window closes with the mailbox")
     t.eq(#w.violations, 0, "no violations")

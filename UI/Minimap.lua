@@ -38,6 +38,19 @@ local function ShowTooltip(self)
     GameTooltip:SetText(L["ADDON_TITLE"], 1, 0.82, 0.38)
     GameTooltip:AddLine(L["MINIMAP_TIP_LEFT"], 1, 1, 1)
     GameTooltip:AddLine(L["MINIMAP_TIP_DRAG"], 0.6, 0.6, 0.6)
+    -- Gold per character on this realm (v0.6.0)
+    local list, total = CF.Inventory:GoldList()
+    if #list > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L["MINIMAP_TIP_GOLD"], 1, 0.82, 0.38)
+        for i, x in ipairs(list) do
+            if i > 10 then break end
+            GameTooltip:AddDoubleLine(CF.Inventory.ClassColored(x.name), CF.Utils.Money(x.money), 1, 1, 1, 1, 1, 1)
+        end
+        if #list > 1 then
+            GameTooltip:AddDoubleLine(L["TIP_TOTAL"], CF.Utils.Money(total), 0.78, 0.63, 0.4, 1, 1, 1)
+        end
+    end
     GameTooltip:Show()
 end
 

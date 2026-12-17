@@ -78,14 +78,34 @@ function Utils.RoomFor(itemID)
     return free
 end
 
--- Stacks of an item in the bags: { { bag =, slot =, count =, locked = }, ... }
+-- An empty bag slot an item can go into: general bags first, then a profession bag of its kind. bag, slot or nil.
+function Utils.FreeSlotFor(itemID)
+    local fam = C_Item.GetItemFamily and C_Item.GetItemFamily(itemID)
+    if type(fam) ~= "number" then fam = 0 end
+    for pass = 1, 2 do
+        for _, bag in ipairs(BAGS) do
+            local n, family = C_Container.GetContainerNumFreeSlots(bag)
+            if type(family) ~= "number" then family = 0 end
+            local ok = (pass == 1 and family == 0) or (pass == 2 and family ~= 0 and bit.band(fam, family) ~= 0)
+            if ok and n and n > 0 then
+                for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+                    if not C_Container.GetContainerItemInfo(bag, slot) then return bag, slot end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- Stacks of an item in the bags: { { bag =, slot =, count =, locked =, bound = }, ... }
 function Utils.BagStacks(itemID)
     local list = {}
     for _, bag in ipairs(ALL_BAGS) do
         for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
             local info = C_Container.GetContainerItemInfo(bag, slot)
             if info and info.itemID == itemID then
-                list[#list + 1] = { bag = bag, slot = slot, count = info.stackCount or 1, locked = info.isLocked }
+                list[#list + 1] = { bag = bag, slot = slot, count = info.stackCount or 1, locked = info.isLocked,
+                                     bound = info.isBound }
             end
         end
     end

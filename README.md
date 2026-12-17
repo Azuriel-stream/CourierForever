@@ -3,9 +3,9 @@
 Mail routing for a bank character on **WoW: Forever** (interface 16001).
 
 Open a mailbox and Courier's window docks to the right of it. It lists every item in your mail, grouped by item type
-("Silk Cloth ×143"), without opening any mail. Search, filter by category, tick what you want, pick one of your
-characters and press **Send**. Courier takes the items into your bags, packs them into mails of up to 12 stacks and
-sends them, one mail after another, until the order is done.
+("Silk Cloth ×143"), without opening any mail, plus what your bags can send. Search, filter by place and category,
+tick what you want, pick one of your characters and press **Send**. Courier takes the items into your bags, packs
+them into mails of up to 12 stacks and sends them, one mail after another, until the order is done.
 
 - **Checks first:** free bag space (one stack at a time is taken and mailed on, so a few free slots are enough) and
   gold for postage (checked again before every mail).
@@ -15,6 +15,13 @@ sends them, one mail after another, until the order is done.
   lists those mails, and the **Expiring soon** category shows only them. Courier always sends expiring stacks first.
 - **More than the server sent:** the server hands out a limited number of mails and more about once a minute;
   Courier shows the countdown and fetches the rest by itself while its window is open.
+- **Bags first:** what's already in your bags goes out before mail stacks, except mail stacks that are about to
+  expire: those go first. Soulbound items are never offered.
+- **Merged stacks:** stacks taken from the mail only join a stack they fit into whole, so 54 Silk Cloth can come out as
+  12, 17, 16 and 9. Courier merges them (20, 20, 14) before attaching: fewer attachments, less postage. Take does the
+  same with what it took.
+- **Packed in whole stacks:** when a send needs more than one mail, an item is split between mails only at full
+  stacks, so no item pays postage for a partial stack twice. Every mail but the last carries all 12 attachments.
 - **Never touches** COD or GM mail.
 - **Your characters** appear in the recipient list after they log in once with Courier enabled (same realm and
   faction). Names you type are remembered after the first mail. Mail needs the **full name** (first name and surname).
@@ -27,23 +34,29 @@ spread over, expiring stacks first, gold first. A stack in a mail can't be split
 brings 40; the summary says so before you press Take. Bag space is a warning, not a blocker: Courier takes until the
 bags are full, then tells you what it took. COD and GM mail stay manual.
 
-## Mailbox snapshots
+## Mailboxes, bags and banks of all your characters
 
-Every time a character opens a mailbox, Courier remembers what it held. Away from a mailbox, `/courier` or the
-minimap button opens the same window read-only: pick any of your characters in the banner to see what's waiting in
-their mail ("seen 2 h ago"), with the expiry days still counting down. Mail that has expired since is left out.
+Courier remembers what each character's mailbox held (every time it opens one), what its bags hold (at login, on every
+change, at logout) and what its bank holds (whenever the bank is open: the game shows a bank only then, so it's
+"seen 2 days ago"). Away from a mailbox, `/courier` or the minimap button opens the same window read-only: pick any
+of your characters to see their mailbox, bags and bank, with the mail expiry days still counting down. The place
+filter (Everywhere / Mailbox / Bags / Bank) narrows the list; each row says where the item is.
 
-Pick **All characters** to see every mailbox combined; hover an item to see who holds how many.
+Pick **All characters** to see everything combined. **Item tooltips** anywhere in the game list who holds the item
+and where ("Culter Vault: mail 20 · bank 40"), with a total (`/courier tooltip off` to turn that off). The minimap
+button's tooltip and `/courier gold` show each character's gold.
 
 ## Standing orders
 
 A character that needs items can order them. Open Courier away from a mailbox, pick another character's mailbox
 (or All characters), tick items, set amounts and press **Order**: the order is for the character you're logged in
-on. When any of your characters opens a mailbox that holds ordered items, Courier says so in chat and shows a gold
-strip with **Fill**: it ticks what's still needed (up to what's there) and addresses the mail; you press Send.
+on. When any of your characters opens a mailbox and its mailbox or bags hold ordered items, Courier says so in chat
+and shows a gold strip with **Fill**: it ticks what's still needed (up to what's there; bags first, unless mail is
+expiring) and addresses the mail; you press Send. If that character's bank holds the items, the strip says so
+("30 in your bank: fetch it first").
 Any Courier mail of the item to the requester counts; a partial fill leaves the rest open for the next mailbox.
 The requester hears about progress and completion at its next login. The **Orders** tab lists every open order
-with its progress and who holds the items, and cancels orders.
+with its progress and who holds the items where (mail, bags, bank), and cancels orders.
 
 ## Commands
 
@@ -54,6 +67,8 @@ with its progress and who holds the items, and cancels orders.
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
 | `/courier forget <name>` | remove a typed recipient |
 | `/courier orders` | list open standing orders in chat |
+| `/courier gold` | gold per character on this realm |
+| `/courier tooltip on` / `off` | who holds an item, and where, in item tooltips (default on) |
 | `/courier log` | the last send or take, step by step (for bug reports) |
 | `/courier status` | version and settings |
 | `/courier debug` | last blocked action (for bug reports) |

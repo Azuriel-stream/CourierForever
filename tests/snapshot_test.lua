@@ -82,7 +82,8 @@ return function(_, t)
     t.eq(silkAll.owners[H.ME], 35, "bank character holds 35")
     t.eq(silkAll.owners["Caelia Dawnstriker"], 10, "Caelia holds 10")
     t.eq(H.Row(w, H.TIN).group.owners["Caelia Dawnstriker"], 7, "tin only at Caelia")
-    t.ok(win.subtitle:GetText():find("2 mailboxes"), "subtitle counts the mailboxes")
+    t.ok(win.subtitle:GetText():find("All characters %(2%)"), "subtitle counts the characters")
+    db.tooltipCounts = false -- the item tooltip hook would list them; without it the row tooltip does
     H.Row(w, H.SILK):GetScript("OnEnter")(H.Row(w, H.SILK))
     local found = false
     for _, l in ipairs(w.env.GameTooltip._lines or {}) do

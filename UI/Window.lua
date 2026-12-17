@@ -2,18 +2,20 @@ local ADDON_NAME, CF = ...
 
 -- The Courier window, in Bulwark's look (UI/Kit.lua). Banner, tab bar (Items | Orders), page, footer.
 -- Items tab, two modes:
---   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); tick, then Send (pick a
---             recipient) or Take (into this character's bags). A Gold row on top when mail carries gold (Take only).
---             Gold strips above the list when this mailbox can fill someone's standing order (Fill).
---   snapshot: anywhere else; a character's mailbox (or all of them) as last seen; tick + amounts → Order
---             (standing order for the logged-in character); movable.
+--   live:     at a mailbox; docked right of Blizzard's mail frame (or of an opened mail); the mailbox plus what this
+--             character's bags can send. Tick, then Send (pick a recipient) or Take (into this character's bags).
+--             A Gold row on top when mail carries gold (Take only). Gold strips above the list when this character
+--             can fill someone's standing order (Fill), or holds the items in its bank.
+--   snapshot: anywhere else; a character's mailbox, bags and bank (or everyone's) as last seen; tick + amounts →
+--             Order (standing order for the logged-in character); movable.
+-- A place filter (everywhere / mailbox / bags / bank) sits between search and category.
 -- Orders tab: every open standing order with progress, who holds the items, cancel.
 local W = CF:RegisterModule("Window")
 local Utils, Kit = CF.Utils, CF.Kit
 local C = Kit.C
 local L = CF.L
 
-local WIDTH = 390
+local WIDTH = 430
 local BANNER_H, TABS_H = 56, 30
 local TOP = BANNER_H + TABS_H
 local ROW_H, MAX_ROWS = 24, 13
@@ -39,6 +41,7 @@ W.takeGold = false         -- the Gold row is ticked (live; Take only)
 W.orderSel = {}            -- [itemID] = units to order (snapshot)
 W.viewChar = nil           -- whose snapshot is shown away from a mailbox (or CF.Snapshot.ALL)
 W.tab = "items"
+local PLACES = { "mail", "bags", "bank" }
 
 local function Live() return CF.Inbox.isOpen end
 local function Sel() return Live() and W.selected or W.orderSel end
@@ -46,15 +49,17 @@ local function Sel() return Live() and W.selected or W.orderSel end
 -- Data for this refresh: the live inbox, or the chosen character's snapshot (days recomputed from now).
 local function Resolve()
     if Live() then
-        src = CF.Inbox
+        src = CF.Inventory:LiveView()
         return src
     end
     local list = CF.Snapshot:List()
     local valid = W.viewChar == CF.Snapshot.ALL and #list > 0
     for _, s in ipairs(list) do if s.name == W.viewChar then valid = true end end
     if not valid then
+        -- Default: your own mailbox if it was ever seen; else everyone combined (offline search), else the only one.
         W.viewChar = nil
-        for _, s in ipairs(list) do if s.name == CF.me then W.viewChar = s.name end end
+        for _, s in ipairs(list) do if s.name == CF.me and s.mailAt then W.viewChar = s.name end end
+        if not W.viewChar and #list > 1 then W.viewChar = CF.Snapshot.ALL end
         W.viewChar = W.viewChar or (list[1] and list[1].name)
     end
     src = W.viewChar and CF.Snapshot:View(W.viewChar) or nil
@@ -91,16 +96,33 @@ local function GoldGroup()
     return goldGroup
 end
 
+-- The place filter in effect: live mode has no bank (only what can go in the mail now).
+local function Where()
+    local p = CF.db.place or "ALL"
+    if Live() and p == "bank" then p = "ALL" end
+    return p
+end
+
+-- Units of a group in the chosen place (all places: the whole count).
+local function Shown(g)
+    local p = Where()
+    if p == "ALL" or not g.places then return g.count end
+    return g.places[p] or 0
+end
+
 local function Filter()
     local text = strtrim(win.search:GetText() or ""):lower()
     local cat = CF.db.category or "ALL"
+    local place = Where()
     visible = {}
     local gold = GoldGroup()
-    if gold and cat == "ALL" and (text == "" or gold.name:lower():find(text, 1, true)) then visible[1] = gold end
+    if gold and cat == "ALL" and (place == "ALL" or place == "mail")
+        and (text == "" or gold.name:lower():find(text, 1, true)) then visible[1] = gold end
     for _, g in ipairs(src and src.groups or {}) do
+        g.shown = Shown(g)
         local okCat = (cat == "ALL") or (g.category == cat) or (cat == "EXPIRING" and g.urgent > 0)
         local okText = (text == "") or (g.name:lower():find(text, 1, true) ~= nil)
-        if okCat and okText then visible[#visible + 1] = g end
+        if okCat and okText and g.shown > 0 then visible[#visible + 1] = g end
     end
     local maxOffset = math.max(0, #visible - rowsShown)
     if offset > maxOffset then offset = maxOffset end
@@ -110,7 +132,7 @@ end
 local function CleanSelection()
     if (CF.Inbox.money or 0) <= 0 then W.takeGold = false end
     for id, qty in pairs(W.selected) do
-        local g = CF.Inbox.byID[id]
+        local g = src and src.byID[id]
         if not g then
             W.selected[id] = nil
         elseif qty > g.count then
@@ -126,6 +148,19 @@ end
 local function IsTicked(g)
     if g.isGold then return Live() and W.takeGold end
     return Sel()[g.itemID]
+end
+
+-- The All box mirrors the list: ticked only while every row shown is ticked [user, 2026-12-17: it stayed ticked
+-- after switching the category from Expiring soon to All, so the next click would have unticked everything].
+local function SyncAll()
+    local on = #visible > 0
+    for _, g in ipairs(visible) do
+        if not IsTicked(g) then
+            on = false
+            break
+        end
+    end
+    win.all:SetChecked(on)
 end
 
 local function PaintRow(row)
@@ -159,8 +194,16 @@ local function UpdateRows()
             else
                 row.name:SetTextColor(Utils.QualityColor(g.quality))
                 row.count:SetWidth(48)
-                row.count:SetText(string.format(L["ROW_COUNT"], g.count))
+                row.count:SetText(string.format(L["ROW_COUNT"], g.shown or g.count))
             end
+            -- Where it is (all places shown): "mail, bags, bank"
+            local where = {}
+            if g.places and Where() == "ALL" then
+                for _, p in ipairs(PLACES) do
+                    if (g.places[p] or 0) > 0 then where[#where + 1] = L["PLACE_" .. p:upper()] end
+                end
+            end
+            row.where:SetText(#where > 0 and table.concat(where, ", ") or "")
             local sel = selectable and IsTicked(g)
             row.check:SetShown(selectable)
             row.check:SetChecked(sel ~= nil and sel ~= false)
@@ -172,10 +215,11 @@ local function UpdateRows()
             end
             row.icon:ClearAllPoints()
             row.icon:SetPoint("LEFT", row, "LEFT", selectable and 26 or 8, 0)
-            if g.urgent > 0 then
+            if g.urgent > 0 and Where() ~= "bags" and Where() ~= "bank" then
                 row.days:SetText(string.format(L["ROW_EXPIRING"], g.urgent, math.max(0, math.floor(g.minDays or 0))))
                 row.days:Show()
             else
+                row.days:SetText("")
                 row.days:Hide()
             end
             PaintRow(row)
@@ -204,7 +248,7 @@ local function UpdateRows()
     elseif Live() and not CF.Inbox.scanned then
         empty = L["LOADING"]
     elseif #src.groups == 0 and total == 0 then
-        empty = L["EMPTY"]
+        empty = Live() and L["EMPTY"] or L["EMPTY_SNAPSHOT"]
     elseif total == 0 then
         empty = L["EMPTY_FILTER"]
     end
@@ -222,6 +266,7 @@ local function UpdateStrips()
         s.req = r or false
         if r and i <= n then
             s.text:SetText(string.format(L["ORDER_STRIP"], r.requester, CF.Orders:Describe(r)))
+            s.fill:SetActive((r.here or 0) > 0) -- only in the bank: fetch it first
             s:Show()
         else
             s:Hide()
@@ -280,9 +325,11 @@ local function UpdateBanner()
         win.charPick:Hide()
     else
         if src and src.isAll then
-            win.subtitle:SetText(string.format(L["SUB_ALL"], src.mailboxes, Ago(src.at)))
+            win.subtitle:SetText(string.format(L["SUB_ALL"], src.characters))
         elseif src then
-            win.subtitle:SetText(string.format(L["SUB_SNAPSHOT"], Ago(src.at)))
+            local mail = src.mailAt and string.format(L["SEEN_MAIL"], Ago(src.mailAt)) or L["NOT_SEEN_MAIL"]
+            local bank = src.bankAt and string.format(L["SEEN_BANK"], Ago(src.bankAt)) or L["NOT_SEEN_BANK"]
+            win.subtitle:SetText(mail .. " · " .. bank)
         else
             win.subtitle:SetText(L["SUB_NONE"])
         end
@@ -362,6 +409,9 @@ local function UpdateFooter()
         Kit.SetTextColor(win.summary, C.text)
     else
         local text = string.format(L["SUMMARY"], plan.count, plan.stacks, plan.mails, Utils.Money(plan.postage), plan.free)
+        if (plan.bagUnits or 0) > 0 then
+            text = text .. " " .. string.format(L["SUMMARY_BAGS"], plan.bagUnits)
+        end
         if plan.leftoverUnits > 0 then
             text = text .. " " .. string.format(L["SUMMARY_LEFTOVER"], plan.leftoverUnits)
         end
@@ -381,7 +431,6 @@ local ORDER_ROWS = 9
 
 local function UpdateOrders()
     local list = CF.Orders:All()
-    local all = CF.Snapshot:View(CF.Snapshot.ALL)
     local maxOffset = math.max(0, #list - ORDER_ROWS)
     if orderOffset > maxOffset then orderOffset = maxOffset end
     for i, row in ipairs(orderRows) do
@@ -399,18 +448,8 @@ local function UpdateOrders()
                 row.progress:SetText(string.format("%d / %d", o.filled, o.qty))
                 Kit.SetTextColor(row.progress, C.goldText)
             end
-            local holders = {}
-            local g = all and all.byID[o.itemID]
-            for name, n in pairs(g and g.owners or {}) do
-                if not Utils.SameName(name, o.requester) then
-                    holders[#holders + 1] = { name = name, n = n }
-                end
-            end
-            table.sort(holders, function(a, b) return a.n > b.n end)
-            local parts = {}
-            for _, h in ipairs(holders) do parts[#parts + 1] = string.format("%s ×%d", h.name, h.n) end
-            row.held:SetText(#parts > 0 and string.format(L["ORDER_HELD"], table.concat(parts, ", "))
-                or L["ORDER_HELD_NONE"])
+            local held = CF.Orders:HeldText(o)
+            row.held:SetText(held and string.format(L["ORDER_HELD"], held) or L["ORDER_HELD_NONE"])
             row:SetAlpha(o.done and 0.6 or 1)
             row:Show()
         else
@@ -441,11 +480,13 @@ function W:Refresh()
     PaintTabs()
     UpdateStrips()
     Filter()
+    SyncAll()
     UpdateRows()
     win.all:SetShown(Live())
     win.allLabel:SetShown(Live())
     win.search:UpdatePlaceholder()
     win.catButton:Refresh()
+    win.placeButton:Refresh()
     UpdateBanner()
     UpdateOrders()
     UpdateFooter()
@@ -467,7 +508,7 @@ local function Select(g, on)
     end
     local sel = Sel()
     if on then
-        sel[g.itemID] = sel[g.itemID] or g.count
+        sel[g.itemID] = sel[g.itemID] or g.shown or g.count
     else
         sel[g.itemID] = nil
     end
@@ -484,16 +525,21 @@ local function RowOnEnter(row)
         GameTooltip:Show()
         return
     end
+    -- With tooltip counts on, the item tooltip itself lists who holds it where (Modules/Inventory.lua).
     if g.link then GameTooltip:SetHyperlink(g.link) else GameTooltip:SetText(g.name) end
-    GameTooltip:AddLine(string.format(L["TIP_MAILS"], g.mails, g.stacks), 0.8, 0.8, 0.8)
-    -- All-characters view: who holds how many
-    if src and src.isAll and g.owners then
-        local owners = {}
-        for name, n in pairs(g.owners) do owners[#owners + 1] = { name = name, n = n } end
-        table.sort(owners, function(a, b) return a.n > b.n end)
-        GameTooltip:AddLine(" ")
-        for _, o in ipairs(owners) do
-            GameTooltip:AddDoubleLine(o.name, string.format(L["ROW_COUNT"], o.n), 1, 1, 1, 1, 0.82, 0.38)
+    GameTooltip:AddLine(" ")
+    if g.mails > 0 then
+        GameTooltip:AddLine(string.format(L["TIP_MAILS"], g.mails, g.stacks), 0.8, 0.8, 0.8)
+    end
+    if src and src.isLive and g.places and g.places.bags > 0 then
+        GameTooltip:AddLine(string.format(L["TIP_BAGS"], g.places.bags), 0.8, 0.8, 0.8)
+    end
+    if not CF.db.tooltipCounts and g.held then
+        local list = {}
+        for name, h in pairs(g.held) do list[#list + 1] = { name = name, h = h, n = h.mail + h.bags + h.bank } end
+        table.sort(list, function(a, b) return a.n > b.n end)
+        for _, x in ipairs(list) do
+            GameTooltip:AddDoubleLine(x.name, CF.Inventory:Describe(x.h), 1, 1, 1, 1, 0.82, 0.38)
         end
     end
     if g.urgent > 0 then
@@ -571,9 +617,14 @@ local function BuildRow(parent, i)
     row.days:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
     row.days:SetJustifyH("RIGHT")
 
+    row.where = Kit.Text(row, 10, C.muted)
+    row.where:SetPoint("RIGHT", row.days, "LEFT", -6, 0)
+    row.where:SetJustifyH("RIGHT")
+    row.where:SetWordWrap(false)
+
     row.name = Kit.Text(row, 12)
     row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
-    row.name:SetPoint("RIGHT", row.days, "LEFT", -4, 0)
+    row.name:SetPoint("RIGHT", row.where, "LEFT", -4, 0)
     row.name:SetWordWrap(false)
 
     row:SetScript("OnClick", function()
@@ -666,6 +717,13 @@ local function CategoryOptions()
     return list
 end
 
+local function PlaceOptions()
+    local list = { { key = "ALL", label = L["PLACE_ALL"] }, { key = "mail", label = L["PLACE_MAILBOX"] },
+                   { key = "bags", label = L["PLACE_BAGS_LABEL"] } }
+    if not Live() then list[#list + 1] = { key = "bank", label = L["PLACE_BANK_LABEL"] } end
+    return list
+end
+
 local function CharacterOptions()
     local list = {}
     local snaps = CF.Snapshot:List()
@@ -739,11 +797,11 @@ local function BuildOrderRow(parent, i)
     Kit.Tooltip(row.cancel, L["ORDER_CANCEL_TIP"])
     row:EnableMouse(true)
     row:SetScript("OnEnter", function(self)
-        if self.order and self.order.link then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetHyperlink(self.order.link)
-            GameTooltip:Show()
-        end
+        if not self.order then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if self.order.link then GameTooltip:SetHyperlink(self.order.link) else GameTooltip:SetText(self.order.name) end
+        if not CF.db.tooltipCounts then CF.Inventory:AddTooltipLines(GameTooltip, self.order.itemID, true) end
+        GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     orderRows[i] = row
@@ -807,7 +865,7 @@ local function Build()
     local items = CreateFrame("Frame", nil, win)
     items:SetAllPoints()
     win.itemsPage = items
-    win.search = Kit.EditBox(items, 196, "CourierForeverSearch", L["SEARCH"], true)
+    win.search = Kit.EditBox(items, 150, "CourierForeverSearch", L["SEARCH"], true)
     win.search:SetPoint("TOPLEFT", win, "TOPLEFT", 12, -TOP - 12)
     win.search:HookScript("OnTextChanged", function()
         offset = 0
@@ -817,7 +875,14 @@ local function Build()
         offset = 0
         W:Refresh()
     end
-    win.catButton = Kit.Dropdown(items, 156, CategoryOptions, function() return CF.db.category or "ALL" end,
+    win.placeButton = Kit.Dropdown(items, 100, PlaceOptions, function() return Where() end, function(key)
+        CF.db.place = key
+        offset = 0
+        W:Refresh()
+    end, "CourierForeverPlace", 140)
+    win.placeButton:SetPoint("LEFT", win.search, "RIGHT", 8, 0)
+    Kit.Tooltip(win.placeButton, L["PLACE_TIP_TITLE"], L["PLACE_TIP"])
+    win.catButton = Kit.Dropdown(items, 140, CategoryOptions, function() return CF.db.category or "ALL" end,
         function(key)
             CF.db.category = key
             offset = 0
@@ -1109,6 +1174,7 @@ function W:OnInitialize()
     CF.Inbox:OnClosed(function() W:Hide() end)
     CF.Dispatcher:OnChange(function() W:Refresh() end)
     CF.Orders:OnChange(function() W:Refresh() end)
+    CF.Inventory:OnChange(function() W:Refresh() end)
     CF:AddCommand("", function() W:Toggle() end)
     CF:AddCommand("auto", function(rest)
         rest = strtrim(rest or ""):lower()

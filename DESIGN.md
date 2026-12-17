@@ -12,7 +12,8 @@ Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in t
 | `Data/Categories.lua` | category filter from item class/subclass (Forever uses the modern classes) |
 | `Modules/Roster.lua` | registers each character at login; recipient list; typed names remembered |
 | `Modules/Inbox.lua` | reads the inbox by index into one group per item type; COD/GM mail skipped |
-| `Modules/Snapshot.lua` | saves each character's mailbox on every read; read-only views with days counted from now |
+| `Modules/Snapshot.lua` | saves each character's mailbox on every read; read-only views (mailbox + bags + bank, `g.places`, `g.held`) with days counted from now |
+| `Modules/Inventory.lua` | bags (login, `BAG_UPDATE_DELAYED`, logout), bank (only while open; a 0-slot read is never saved), gold; live view at a mailbox (inbox + sendable bags); holdings index for tooltips/orders; item tooltip hook (`TooltipDataProcessor`) |
 | `Modules/Dispatcher.lua` | plan (checks) + the send job; `OnMailSent(fn(recipient, items))` after each mail |
 | `Modules/Orders.lua` | standing orders: add (merges), fill offers per requester at a mailbox, delivery counting, login reports |
 | `UI/Kit.lua` | Bulwark's look (same author): palette, fills, gold lines, buttons, checkboxes, edit boxes, dropdown lists |
@@ -21,18 +22,34 @@ Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in t
 
 ## Send job (Dispatcher)
 
-A `C_Timer` ticker (0.15 s, Blizzard's Open All delay) runs rounds of three phases:
+Sources per item: mail stacks expiring soon, then the bags (not soulbound, not locked), then the other mail
+(`plan.fromMail` / `plan.fromBags`; bag units start as `owed`).
+
+A `C_Timer` ticker (0.15 s, Blizzard's Open All delay) runs rounds of four phases, one round per mail. Each round
+starts by planning the mail in whole stacks (`PlanRound` → `job.quota`): items in order, all of an item if its stacks
+fit in the slots left, else only as many **full** stacks as fit (its rest, with the one partial stack, goes in a later
+mail). So no item has a partial stack in two mails: attachments = the plan's `Σ ceil(units / max stack)`, and every
+mail but the last is full. `/courier log` shows "mail N gets: ...".
 
 1. **take**: one stack at a time (`TakeInboxItem`). Which stacks: `Dispatcher.PickStacks`, re-run on the fresh inbox
    before every take: stacks in mail expiring within 3 days first, then a 0/1 knapsack over the other stacks for the
    least left over, then the fewest stacks, then the soonest expiry. After a take Courier waits for
    `MAIL_INBOX_UPDATE` (and, if the mail was emptied, for it to be deleted), then credits what arrived (bag diff);
    an unticked item stops the job, nothing arriving is retried twice (kb gotchas#mail-take-stale).
-   Stops taking when one mail's worth (12 stacks) is in the bags or no free slot is left.
-2. **attach**: one stack per tick onto Blizzard's Send Mail page (`PickupContainerItem` / `SplitContainerItem` for a
-   partial amount, then `ClickSendMailItemButton`). Attached stacks stay locked in the bags until the mail goes.
-3. **send**: `GetSendMailPrice` vs `GetMoney`, then `SendMail(fullName, subject, "")`; the next round starts on
-   `MAIL_SEND_SUCCESS`.
+   Takes only what this mail's quota still lacks (a taken stack's overshoot stays owed for a later mail). Bags full:
+   mails what's there if anything of the quota is in the bags, else stops.
+2. **merge**: partial stacks of the job's items, smallest onto the fullest, as much as fits (`SplitContainerItem` /
+   `PickupContainerItem` + `PickupContainerItem` on the target), one move per tick, waiting until both slots unlock
+   (3 s, else that item stays unmerged). Taken mail stacks only join a stack they fit into whole [in-game: user], so
+   merging saves attachments. Take jobs run it after taking.
+3. **attach**: one whole stack per tick onto Blizzard's Send Mail page (`PickupContainerItem`, then
+   `ClickSendMailItemButton`): per item, the quota as full stacks, then the rest as one stack of exactly that size
+   (a stack that size, else split off the smallest bigger one; if merging gave up, the biggest smaller one). A partial amount is first split into a free bag slot (`SplitContainerItem` +
+   `PickupContainerItem(freeBag, freeSlot)`) and attached once it has settled there: a split on the cursor attaches
+   the whole source stack [in-game 2026-12-08]. Attached stacks stay locked in the bags until the mail goes.
+4. **send**: `GetSendMailPrice` vs `GetMoney`, then `SendMail(fullName, subject, "")`. After `MAIL_SEND_SUCCESS` the
+   next round waits until the sent stacks have left their bag slots (≤ 5 s, else stop): the event comes while they're
+   still there, and takes credit by bag diff [in-game 2026-12-17, kb gotchas#mail-sent-bags].
 
 **Take jobs** (`PlanTake` / `StartTake`, kind `"take"`): only the take phase, into this character's bags. Gold first
 (`TakeInboxMoney` on `Inbox:FirstMoneyMail()`, not COD/GM; settled like a take, credited by the `GetMoney` diff),

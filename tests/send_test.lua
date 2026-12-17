@@ -238,4 +238,45 @@ return function(_, t)
     t.ok(CF.Dispatcher.job == nil, "Stop ends the job")
     t.ok(next(w.mailbox.attach) == nil, "attachments taken off again")
     t.eq(#w.violations, 0, "no violations")
+
+    ---------------------------------------------------------------- an item in both mails [in-game 2026-12-17]
+    -- 11 lockboxes + Tin 45 (3 stacks): mail 1 holds the boxes + one full Tin stack, so Tin 25 is taken for mail 2
+    -- while mail 1's 20 Tin may still sit in the bags. Counting the bags then read "nothing arrived" (20 → 20) and
+    -- the job stopped with "no longer in the mailbox".
+    local function TwoMails(extra)
+        local list = {}
+        for i = 1, 11 do list[i] = { items = { { H.BOX, 1 } } } end
+        list[12] = { items = { { H.TIN, 20 } } }
+        list[13] = { items = { { H.TIN, 20 } } }
+        list[14] = { items = { { H.TIN, 5 } } }
+        local opts = { mails = list, slots = 16 }
+        for k, v in pairs(extra or {}) do opts[k] = v end
+        local ww = t.fresh(function(s) H.Install(s, opts) end)
+        H.OpenMailbox(ww)
+        ww.env.CourierForeverTo:SetText("Caelia Dawnstriker")
+        Tick(H.Row(ww, H.BOX))
+        Tick(H.Row(ww, H.TIN))
+        ww.env.CourierForeverSend:Click()
+        ww:Advance(40)
+        return ww, ww.env.CourierForever, ww.mailbox
+    end
+    w, CF, m = TwoMails()
+    t.ok(CF.Dispatcher.job == nil, "two-mail job finished")
+    t.ok(CF.Dispatcher.lastResult:find("Done"), "done, not stopped: " .. tostring(CF.Dispatcher.lastResult))
+    t.eq(#m.sent, 2, "two mails")
+    t.eq(m.sent[1].items[H.TIN], 20, "mail 1: one full Tin stack fills the last slot")
+    t.eq(m.sent[2].items[H.TIN], 25, "mail 2: the Tin taken after mail 1 went")
+    t.eq(H.InboxCount(m, H.TIN) + H.BagCount(m, H.TIN), 0, "no tin left behind")
+    local waited = false
+    for _, line in ipairs(CF.db.lastTrace) do
+        if line:find("sent stacks left the bags") then waited = true end
+    end
+    t.ok(waited, "waited for the sent stacks to leave the bags")
+
+    w, CF, m = TwoMails({ sentStuck = true })
+    t.ok(CF.Dispatcher.job == nil, "stuck job ended")
+    t.ok(CF.Dispatcher.lastResult:find("didn't leave the bags"),
+        "stops when the sent stacks never leave: " .. tostring(CF.Dispatcher.lastResult))
+    t.eq(#m.sent, 1, "no second mail when the bags can't be trusted")
+    t.eq(#w.violations, 0, "no violations")
 end

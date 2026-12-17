@@ -11,6 +11,10 @@ CF.DefaultConfig = {
     lastTrace = {},        -- the last send, step by step (/courier log)
     snapshots = {},        -- [realm] = { [fullName] = mailbox as last seen } (Modules/Snapshot.lua)
     orders = {},           -- [realm] = { standing order, ... } (Modules/Orders.lua)
+    inventory = {},        -- [realm] = { [fullName] = bags, bank, gold as last seen } (Modules/Inventory.lua)
+    items = {},            -- [itemID] = name, link, icon, quality, category (offline views)
+    tooltipCounts = true,  -- item tooltips list who holds the item where
+    place = "ALL",         -- last place filter (everywhere / mailbox / bags / bank)
     nextOrderId = 0,
     minimap = { angle = 200, hide = false },
     browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it
