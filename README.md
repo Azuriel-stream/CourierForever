@@ -58,6 +58,21 @@ Any Courier mail of the item to the requester counts; a partial fill leaves the 
 The requester hears about progress and completion at its next login. The **Orders** tab lists every open order
 with its progress and who holds the items where (mail, bags, bank), and cancels orders.
 
+### Keep in stock
+
+Open Courier away from a mailbox, pick another character's view (or All characters), tick items, set the amount and
+press **Keep in stock**: the character you're logged in on keeps at least that many. Its stock is what it holds in
+bags, bank and mailbox (as last seen) plus Courier mail on its way to it. When it falls short, Courier orders the rest
+as a standing order marked "(stock)"; when stock comes back another way, that order is lowered or closed. Rules wait
+until the character has opened its bank once. The Orders tab lists the rules ("keep on Kaelen", stock / minimum,
+where it is); × removes a rule (its open order stays). An order you top up by hand is never lowered.
+
+### Order reagents
+
+On the profession window, **Order reagents** orders what this character is missing for the number of crafts in
+Blizzard's craft-count box: reagents × crafts, minus what it holds anywhere and what its open orders already ask
+for. The tooltip shows each reagent before you click.
+
 ## At the bank
 
 When you open your bank and there's something to do, a Courier panel opens beside it (no panel = nothing to fetch
@@ -80,6 +95,8 @@ or store; its X closes it until your next visit):
 | `/courier auto on` / `off` | open the window with the mailbox (default on) |
 | `/courier forget <name>` | remove a typed recipient |
 | `/courier orders` | list open standing orders in chat |
+| `/courier stock` | minimum stock rules with current stock |
+| `/courier expiry` / `on` / `off` | mail expiring soon on any character (as last seen); `on`/`off`: the same list at login (default on) |
 | `/courier gold` | gold per character on this realm |
 | `/courier tooltip on` / `off` | who holds an item, and where, in item tooltips (default on) |
 | `/courier log` | the last send or take, step by step (for bug reports) |

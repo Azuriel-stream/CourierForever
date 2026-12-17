@@ -2,7 +2,7 @@
 ## Title: |cffC8A165Courier|r Forever
 ## Notes: Bank-character mail routing: every item in the mailbox and your bags, search, send to your characters or take into your bags; bags, banks and gold of all your characters at a glance.
 ## Author: Azuriel
-## Version: 0.7.0
+## Version: 0.8.0
 ## IconTexture: Interface\AddOns\CourierForever\Media\icon.tga
 ## Category: Mail
 ## SavedVariables: CourierForeverDB
@@ -27,9 +27,11 @@ Modules\Inventory.lua
 Modules\Dispatcher.lua
 Modules\Orders.lua
 Modules\Bank.lua
+Modules\Stock.lua
 
 # Interface
 UI\Kit.lua
 UI\Window.lua
 UI\BankPanel.lua
+UI\Reagents.lua
 UI\Minimap.lua

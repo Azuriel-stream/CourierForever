@@ -368,6 +368,7 @@ local function UpdateFooter()
     win.liveFooter:SetShown(live and not orders)
     win.note:SetShown(orders or not live)
     win.orderBtn:SetShown(not live and not orders and src ~= nil)
+    win.stockBtn:SetShown(win.orderBtn:IsShown() and not OwnSnapshot())
     win.note:SetPoint("RIGHT", win.note:GetParent(), "RIGHT", win.orderBtn:IsShown() and -136 or -14, 0)
     if orders then
         win.note:SetText(L["ORDERS_NOTE"])
@@ -383,6 +384,7 @@ local function UpdateFooter()
         end
         win.orderBtn:SetLabel(OwnSnapshot() and L["PULL_BTN"] or L["ORDER_BTN"])
         win.orderBtn:SetActive(next(Sel()) ~= nil)
+        win.stockBtn:SetActive(next(Sel()) ~= nil)
         return
     end
     local job = CF.Dispatcher.job
@@ -452,18 +454,46 @@ end
 ---------------------------------------------------------------------------------------------------
 local ORDER_ROWS = 9
 
+-- "has 25: bags 5 · bank 20 · on the way 10" for a minimum stock rule
+local function StockText(x)
+    if not CF.Stock:BankSeen(x.owner) then return string.format(L["STOCK_WAIT_BANK"], x.owner) end
+    local have, h, transit = CF.Stock:Have(x.owner, x.itemID)
+    local where = h and CF.Inventory:Describe(h) or ""
+    if transit > 0 then
+        where = (where ~= "" and where .. " · " or "") .. string.format(L["STOCK_TRANSIT_N"], transit)
+    end
+    return where ~= "" and string.format(L["STOCK_HAS"], have, where) or string.format(L["STOCK_HAS_NONE"], have)
+end
+
 local function UpdateOrders()
-    local list = CF.Orders:All()
+    -- minimum stock rules first (settings), then the orders
+    local list = {}
+    for _, x in ipairs(CF.Stock:List()) do list[#list + 1] = { rule = x } end
+    for _, o in ipairs(CF.Orders:All()) do list[#list + 1] = { order = o } end
     local maxOffset = math.max(0, #list - ORDER_ROWS)
     if orderOffset > maxOffset then orderOffset = maxOffset end
     for i, row in ipairs(orderRows) do
-        local o = list[orderOffset + i]
-        row.order = o or false
-        if o then
+        local entry = list[orderOffset + i]
+        local o, x = entry and entry.order, entry and entry.rule
+        row.order, row.rule = o or false, x or false
+        row.cancelTip = x and L["STOCK_REMOVE_TIP"] or L["ORDER_CANCEL_TIP"]
+        if x then
+            local r = x.rule
+            row.icon:SetTexture(r.icon)
+            row.name:SetText(r.name or "?")
+            row.name:SetTextColor(Utils.QualityColor(r.quality))
+            row.forText:SetText(string.format(L["STOCK_FOR"], x.owner))
+            local have = CF.Stock:Have(x.owner, x.itemID)
+            row.progress:SetText(string.format("%d / %d", have, r.qty))
+            Kit.SetTextColor(row.progress, have >= r.qty and C.green or C.goldText)
+            row.held:SetText(StockText(x))
+            row:SetAlpha(1)
+            row:Show()
+        elseif o then
             row.icon:SetTexture(o.icon)
             row.name:SetText(o.name)
             row.name:SetTextColor(Utils.QualityColor(o.quality))
-            row.forText:SetText(string.format(L["ORDER_FOR"], o.requester))
+            row.forText:SetText(string.format(o.auto and L["ORDER_FOR_AUTO"] or L["ORDER_FOR"], o.requester))
             if o.done then
                 row.progress:SetText(L["ORDER_DONE_TAG"])
                 Kit.SetTextColor(row.progress, C.green)
@@ -819,20 +849,34 @@ local function BuildOrderRow(parent, i)
     row.progress:SetPoint("RIGHT", row, "RIGHT", -36, 0)
     row.progress:SetJustifyH("RIGHT")
     row.cancel = Kit.Button(row, "", 22, function()
-        if row.order then CF.Orders:Cancel(row.order.id) end
+        if row.rule then
+            CF.Stock:Remove(row.rule.owner, row.rule.itemID)
+        elseif row.order then
+            CF.Orders:Cancel(row.order.id)
+        end
     end, "CourierForeverOrderRow" .. i .. "Cancel")
     row.cancel:SetHeight(22)
     row.cancel:SetPoint("RIGHT", -8, 0)
     local x = Kit.Text(row.cancel, 13, C.goldText)
     x:SetPoint("CENTER", 0, 1)
     x:SetText("×")
-    Kit.Tooltip(row.cancel, L["ORDER_CANCEL_TIP"])
+    row.cancel:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(row.cancelTip or L["ORDER_CANCEL_TIP"])
+        GameTooltip:Show()
+    end)
+    row.cancel:HookScript("OnLeave", function() GameTooltip:Hide() end)
     row:EnableMouse(true)
     row:SetScript("OnEnter", function(self)
-        if not self.order then return end
+        local it = self.order or (self.rule and self.rule.rule)
+        if not it then return end
+        local id = self.order and self.order.itemID or self.rule.itemID
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        if self.order.link then GameTooltip:SetHyperlink(self.order.link) else GameTooltip:SetText(self.order.name) end
-        if not CF.db.tooltipCounts then CF.Inventory:AddTooltipLines(GameTooltip, self.order.itemID, true) end
+        if it.link then GameTooltip:SetHyperlink(it.link) else GameTooltip:SetText(it.name or "?") end
+        if self.rule then
+            GameTooltip:AddLine(string.format(L["STOCK_TIP"], self.rule.owner, it.qty), 1, 0.82, 0, true)
+        end
+        if not CF.db.tooltipCounts then CF.Inventory:AddTooltipLines(GameTooltip, id, true) end
         GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1100,6 +1144,24 @@ local function Build()
     win.orderBtn:SetHeight(28)
     win.orderBtn:SetPoint("BOTTOMRIGHT", -12, 12)
     win.orderBtn:Hide()
+    win.stockBtn = Kit.Button(footer, L["STOCK_BTN"], 112, function()
+        local parts = {}
+        for id, qty in pairs(W.orderSel) do
+            local g = src and src.byID[id]
+            if g then
+                CF.Stock:Set(g, qty)
+                parts[#parts + 1] = string.format("%s %d", g.name, qty)
+            end
+        end
+        W.orderSel = {}
+        table.sort(parts)
+        if #parts > 0 then CF:Print(L["STOCK_SET"], CF.me or "?", table.concat(parts, ", ")) end
+        W:SelectTab("orders")
+    end, "CourierForeverStock")
+    win.stockBtn:SetHeight(28)
+    win.stockBtn:SetPoint("BOTTOMRIGHT", -12, 44)
+    win.stockBtn:Hide()
+    Kit.Tooltip(win.stockBtn, L["STOCK_BTN"], L["STOCK_BTN_TIP"])
 
     win:SetScript("OnShow", function() UpdateToggle() end)
     win:SetScript("OnHide", function()
@@ -1218,6 +1280,7 @@ function W:OnInitialize()
     CF.Inbox:OnClosed(function() W:Hide() end)
     CF.Dispatcher:OnChange(function() W:Refresh() end)
     CF.Orders:OnChange(function() W:Refresh() end)
+    CF.Stock:OnChange(function() W:Refresh() end)
     CF.Inventory:OnChange(function() W:Refresh() end)
     CF:AddCommand("", function() W:Toggle() end)
     CF:AddCommand("auto", function(rest)

@@ -4,7 +4,8 @@ local ADDON_NAME, CF = ...
 -- another character opens a mailbox that holds them, Courier says so and offers to fill. Any Courier send of the
 -- item to the requester counts (Dispatcher:OnMailSent). Partial fills stay open for the rest. The requester hears
 -- about progress / completion at its next login. Account-wide: CF.db.orders[realm] = { order, ... }
---   order = { id, itemID, name, icon, link, quality, qty, filled, seen, requester, created, done, from = { [name] = n } }
+--   order = { id, itemID, name, icon, link, quality, qty, filled, seen, requester, created, done, from = { [name] = n },
+--             auto = true while only minimum stock (Modules/Stock.lua) asked for it }
 local O = CF:RegisterModule("Orders")
 local Utils = CF.Utils
 local L = CF.L
@@ -35,11 +36,13 @@ function O:Open()
 end
 
 -- Order `qty` of an item for the logged-in character. An open order for the same item grows instead.
-function O:Add(g, qty)
+-- auto: placed by minimum stock; an order someone placed by hand never becomes auto (and so is never shrunk).
+function O:Add(g, qty, auto)
     if not (g and qty and qty > 0 and CF.me) then return end
     for _, o in ipairs(self:All()) do
         if not o.done and o.itemID == g.itemID and Utils.SameName(o.requester, CF.me) then
             o.qty = o.qty + qty
+            if not auto then o.auto = nil end
             Notify()
             return o
         end
@@ -47,11 +50,24 @@ function O:Add(g, qty)
     CF.db.nextOrderId = (CF.db.nextOrderId or 0) + 1
     local o = {
         id = CF.db.nextOrderId, itemID = g.itemID, name = g.name, icon = g.icon, link = g.link, quality = g.quality,
-        qty = qty, filled = 0, seen = 0, requester = CF.me, created = time(), from = {},
+        qty = qty, filled = 0, seen = 0, requester = CF.me, created = time(), from = {}, auto = auto or nil,
     }
     table.insert(self:All(), o)
     Notify()
     return o
+end
+
+-- Minimum stock needs less: lower the order by n; nothing left to send closes it (done if part came, else removed).
+function O:Shrink(o, n)
+    o.qty = math.max(o.filled, o.qty - n)
+    if o.qty <= o.filled then
+        if o.filled == 0 then
+            self:Cancel(o.id)
+            return
+        end
+        o.done = time()
+    end
+    Notify()
 end
 
 function O:Cancel(id)

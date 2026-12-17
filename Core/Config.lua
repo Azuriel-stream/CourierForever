@@ -17,6 +17,9 @@ CF.DefaultConfig = {
     place = "ALL",         -- last place filter (everywhere / mailbox / bags / bank)
     pulls = {},            -- [realm] = { [fullName] = { [itemID] = units to take out of the bank } } (Modules/Bank.lua)
     bankTrace = {},        -- the last bank take / put away, step by step (/courier banklog)
+    stock = {},            -- [realm] = { [fullName] = { [itemID] = minimum stock rule } } (Modules/Stock.lua)
+    transit = {},          -- [realm] = { [fullName] = { [itemID] = { n, at } } }: Courier mail not yet seen there
+    expiryAlert = true,    -- at login, list mail expiring soon on any character
     nextOrderId = 0,
     minimap = { angle = 200, hide = false },
     browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it

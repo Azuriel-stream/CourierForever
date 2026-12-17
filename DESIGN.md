@@ -17,9 +17,11 @@ Not a port: no legacy addon. Decisions and evidence: `kb/addons/Courier.md` in t
 | `Modules/Dispatcher.lua` | plan (checks) + the send job; `OnMailSent(fn(recipient, items))` after each mail |
 | `Modules/Orders.lua` | standing orders: add (merges), fill offers per requester at a mailbox, delivery counting, login reports |
 | `Modules/Bank.lua` | v0.7.0, while the bank is open: pull list (others' open orders this bank can fill beyond bags + own mailbox, plus picks `db.pulls[realm][name]`), put-away list (top-up of items the bank holds, minus taken-out-this-visit, order needs and picks), move job (one split/pickup + drop per tick, waits until both slots unlock, ≤ 3 s), highlight slots |
+| `Modules/Stock.lua` | v0.8.0: minimum stock rules `db.stock[realm][name][itemID]`; stock = mail + bags + bank (Holdings) + `db.transit` (Courier mail sent to it, cleared at its next inbox read); `Check()` on the owner's login / inventory / inbox changes (debounced, skipped during jobs, only after its bank was seen) keeps one auto order at the shortfall (`Orders:Add(.., auto)` / `Orders:Shrink`); expiry alert at login over all mailbox snapshots |
 | `UI/Kit.lua` | Bulwark's look (same author): palette, fills, gold lines, buttons, checkboxes, edit boxes, dropdown lists |
 | `UI/Window.lua` | live mode (docked to `MailFrame` / `OpenMailFrame`, send) and snapshot mode (anywhere, read-only, character picker) |
 | `UI/BankPanel.lua` | panel docked right of `BankFrame` (past its page tabs) while there's something to do; gold frames over `BankFrame.BankPanel` item buttons and page tabs, re-laid after Blizzard rebuilds them (`hooksecurefunc` on `GenerateItemSlotsForSelectedTab` / `RefreshPageTabs`) |
+| `UI/Reagents.lua` | v0.8.0: "Order reagents" button on `ProfessionsFrame.CraftingPage.SchematicForm`; recipe from `SchematicForm:GetRecipeInfo()`, crafts from `CreateMultipleInputBox:GetValue()`, reagents from `C_TradeSkillUI.GetRecipeSchematic` (required slots); orders reagents × crafts − held − open orders |
 | `UI/Minimap.lua` | minimap button (opens the window anywhere) |
 
 ## Send job (Dispatcher)

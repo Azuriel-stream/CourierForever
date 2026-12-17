@@ -858,7 +858,7 @@ local function OnEvent(_, event, ...)
         job.attached = {}
         job.quota = nil -- the next mail is planned from what's left
         for _, fn in ipairs(D.sentListeners) do
-            local ok, err = pcall(fn, job.recipient, sentNow)
+            local ok, err = pcall(fn, job.recipient, CF.CopyTable(sentNow)) -- each its own: Orders uses units up
             if not ok then CF:Print("|cffFF4444Error:|r %s", tostring(err)) end
         end
         job.phase = "take"
