@@ -9,10 +9,10 @@ local ADDON_NAME, CF = ...
 -- Bank: the game only shows it while the bank is open; away from it every bank bag reports 0 slots
 -- [in-game 2026-12-08], so it's saved on every change while open and kept as "seen N ago".
 -- Soulbound items count for search and tooltips but are never offered for mail ("sendable" counts).
--- Never saved while leaving the world or at logout: v0.11.0 saved there and every character's bags came out empty and
--- gold 0, each saved at its logout time [in-game 2026-12-18]. A /reload's PLAYER_LOGOUT still reads full bags
--- [in-game 2026-12-18 probe], so the empty read comes from a real logout or from an event fired while leaving: the
--- probe below records which. Bag changes and PLAYER_MONEY keep both current instead.
+-- Never saved while leaving the world or at logout: after the 20 s logout timer the client reports 0 bag slots, no
+-- items and 0 gold from PLAYER_LEAVING_WORLD on (a /reload or an instant logout in a city still reads full bags)
+-- [in-game 2026-12-18 probe]. v0.11.0 saved at logout and wiped every character's bags and gold that way. Bag changes
+-- and PLAYER_MONEY keep both current instead.
 local Inv = CF:RegisterModule("Inventory")
 local Utils = CF.Utils
 local L = CF.L
@@ -419,22 +419,7 @@ local function NameArrived(id)
     end
 end
 
--- Probe (retire once it has shown the cause): every bag / gold read from PLAYER_LEAVING_WORLD to PLAYER_LOGOUT,
--- in CF.db.logoutProbe = { who =, { ev =, t =, slots =, kinds =, money = }, ... } (the last 12).
-local function Probe(event)
-    if event == "PLAYER_LEAVING_WORLD" then CF.db.logoutProbe = { who = CF.me } end
-    local list = CF.db.logoutProbe
-    if type(list) ~= "table" or #list >= 12 then return end
-    local all, _, slots = Scan(nil, nil, Inv.BAGS)
-    local kinds = 0
-    for _ in pairs(all) do kinds = kinds + 1 end
-    list[#list + 1] = { ev = event, t = GetTime and GetTime(), slots = slots, kinds = kinds, money = GetMoney and GetMoney() }
-end
-
 local function OnEvent(_, event, arg1)
-    if not Inv.inWorld and (event == "BAG_UPDATE_DELAYED" or event == "PLAYER_MONEY" or event == "PLAYER_LOGOUT") then
-        Probe(event)
-    end
     if event == "GET_ITEM_INFO_RECEIVED" then
         NameArrived(arg1)
     elseif event == "BAG_UPDATE_DELAYED" then
@@ -458,11 +443,11 @@ local function OnEvent(_, event, arg1)
         Inv:SaveMoney()
     elseif event == "PLAYER_LEAVING_WORLD" then
         Inv.inWorld = false
-        Probe(event)
     end
 end
 
 function Inv:OnInitialize()
+    CF.db.logoutProbe = nil -- v0.11.1's diagnostic (retired)
     -- v0.6.0 test build cached empty names ("") for items the client hadn't loaded: drop those entries.
     for id, c in pairs(CF.db.items) do
         if type(c) ~= "table" or not Valid(c.n) then CF.db.items[id] = nil end
@@ -495,7 +480,7 @@ end
 function Inv:OnEnable()
     frame = frame or CreateFrame("Frame", "CF_InventoryFrame")
     for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
-                         "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT" }) do
+                         "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD" }) do
         frame:RegisterEvent(e)
     end
     pcall(frame.RegisterEvent, frame, "PLAYER_INTERACTION_MANAGER_FRAME_SHOW")

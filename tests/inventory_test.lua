@@ -69,19 +69,16 @@ return function(_, t)
         local slotsFn, itemFn, moneyFn = w.env.C_Container.GetContainerNumSlots,
             w.env.C_Container.GetContainerItemInfo, w.env.GetMoney
         local bagsAt, money = me.bagsAt, me.money
-        w:Fire("PLAYER_LEAVING_WORLD")
-        w.env.C_Container.GetContainerItemInfo = function() return nil end -- slots still there, items gone
+        -- [in-game 2026-12-18] after the 20 s logout timer: 0 slots, no items, 0 gold from PLAYER_LEAVING_WORLD on
+        w.env.C_Container.GetContainerItemInfo = function() return nil end
         w.env.GetMoney = function() return 0 end
+        w:Fire("PLAYER_LEAVING_WORLD")
         w:Fire("BAG_UPDATE_DELAYED")
         w:Fire("PLAYER_MONEY")
         w:Fire("PLAYER_LOGOUT")
         t.eq(me.bags[H.SILK], 20, "logout: bags kept")
         t.eq(me.bagsAt, bagsAt, "logout: bag time kept")
         t.eq(me.money, money, "logout: gold kept")
-        local probe = db.logoutProbe
-        t.ok(probe and probe.who == H.ME and #probe == 4, "probe: leaving + 3 reads after it")
-        t.ok(probe[1].ev == "PLAYER_LEAVING_WORLD" and probe[1].kinds > 0, "probe: bags still full when leaving")
-        t.ok(probe[4].ev == "PLAYER_LOGOUT" and probe[4].kinds == 0 and probe[4].money == 0, "probe: the logout read")
         -- back in the world (a loading screen ends), but the bags show no slots yet: still nothing saved
         w.env.GetMoney = moneyFn
         w.env.C_Container.GetContainerNumSlots = function() return 0 end
