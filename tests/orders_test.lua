@@ -161,6 +161,27 @@ return function(_, t)
     w.env.CourierForeverOrderStrip1Fill:Click()
     t.eq(CF.Window.selected[EGG], 8, "Fill: 8 still needed though 20 are here")
 
+    -- A long list: Fill scrolls to the filled row [user, 2026-12-18: the row was 146th of 163, Fill "did nothing"]
+    saved = w.env.CourierForeverDB
+    local mails = {}
+    for i = 1, 30 do
+        local id = 90000 + i
+        H.NAMES[id], H.STACK[id], H.CLASS[id] = string.format("Apple %02d", i), 20, { 7, 8 }
+        mails[#mails + 1] = { days = 20, items = { { id, 1 } } }
+    end
+    mails[#mails + 1] = { days = 20, items = { { EGG, 20 } } }
+    w = t.fresh(function(s) Setup(s, CULTER, { db = saved, mails = mails }) end)
+    CF = w.env.CourierForever
+    H.OpenMailbox(w)
+    t.ok(w.env.CourierForeverOrderStrip1:IsShown(), "strip for the long list")
+    t.ok(H.Row(w, EGG) == nil, "the eggs are below the visible rows")
+    w.env.CourierForeverOrderStrip1Fill:Click()
+    local eggRow = H.Row(w, EGG)
+    t.ok(eggRow ~= nil, "Fill scrolled to the filled row")
+    t.ok(eggRow and eggRow.check:GetChecked(), "and it's ticked")
+    CF.Window:Refresh()
+    t.ok(H.Row(w, EGG) ~= nil, "a later refresh keeps the scroll")
+
     saved = w.env.CourierForeverDB
     w = t.fresh(function(s) Setup(s, KAELEN, { db = saved, mails = { { days = 20, items = { { EGG, 20 } } } } }) end)
     H.OpenMailbox(w)

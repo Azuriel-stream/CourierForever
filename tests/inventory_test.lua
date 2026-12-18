@@ -63,6 +63,36 @@ return function(_, t)
     w:Fire("BAG_UPDATE_DELAYED")
     t.eq(me.bags[H.TIN], 6, "bag change saved")
 
+    ---------------------------------------------------------------- logout reads empty bags and 0 gold
+    -- [in-game 2026-12-18] every character's saved bags were empty and gold 0, saved at logout: never save then.
+    do
+        local slotsFn, itemFn, moneyFn = w.env.C_Container.GetContainerNumSlots,
+            w.env.C_Container.GetContainerItemInfo, w.env.GetMoney
+        local bagsAt, money = me.bagsAt, me.money
+        w:Fire("PLAYER_LEAVING_WORLD")
+        w.env.C_Container.GetContainerItemInfo = function() return nil end -- slots still there, items gone
+        w.env.GetMoney = function() return 0 end
+        w:Fire("BAG_UPDATE_DELAYED")
+        w:Fire("PLAYER_MONEY")
+        w:Fire("PLAYER_LOGOUT")
+        t.eq(me.bags[H.SILK], 20, "logout: bags kept")
+        t.eq(me.bagsAt, bagsAt, "logout: bag time kept")
+        t.eq(me.money, money, "logout: gold kept")
+        local probe = db.logoutProbe
+        t.ok(probe and probe.who == H.ME and #probe == 4, "probe: leaving + 3 reads after it")
+        t.ok(probe[1].ev == "PLAYER_LEAVING_WORLD" and probe[1].kinds > 0, "probe: bags still full when leaving")
+        t.ok(probe[4].ev == "PLAYER_LOGOUT" and probe[4].kinds == 0 and probe[4].money == 0, "probe: the logout read")
+        -- back in the world (a loading screen ends), but the bags show no slots yet: still nothing saved
+        w.env.GetMoney = moneyFn
+        w.env.C_Container.GetContainerNumSlots = function() return 0 end
+        w:Fire("PLAYER_ENTERING_WORLD")
+        t.eq(me.bags[H.SILK], 20, "bags with 0 slots: not saved")
+        w.env.C_Container.GetContainerNumSlots, w.env.C_Container.GetContainerItemInfo = slotsFn, itemFn
+        w:Fire("BAG_UPDATE_DELAYED")
+        t.eq(me.bags[H.SILK], 20, "readable again: saved")
+        t.ok(me.bagsAt >= bagsAt, "with a new time")
+    end
+
     ---------------------------------------------------------------- offline view of this character
     w:Slash("/courier")
     local win = H.Win(w)

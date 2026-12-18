@@ -141,6 +141,17 @@ local function Filter()
         if okCat and okText and g.shown > 0 then visible[#visible + 1] = g end
     end
     local maxOffset = math.max(0, #visible - rowsShown)
+    -- After Fill: scroll to the first filled row unless it's on screen [user, 2026-12-18: Fill "does nothing": the
+    -- ticked row was 146th of 163, far below the visible rows].
+    if W.reveal then
+        for i, g in ipairs(visible) do
+            if W.reveal[g.itemID] then
+                if i <= offset or i > offset + rowsShown then offset = i - 1 end
+                break
+            end
+        end
+        W.reveal = nil
+    end
     if offset > maxOffset then offset = maxOffset end
 end
 
@@ -303,6 +314,7 @@ local function Fill(r)
         local n = math.min(it.remaining, it.here)
         if n > 0 then W.selected[it.order.itemID] = n end
     end
+    W.reveal = W.selected
     win.to:SetText(r.requester)
     win.to:UpdatePlaceholder()
     W:Refresh()

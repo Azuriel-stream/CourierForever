@@ -9,6 +9,10 @@ local ADDON_NAME, CF = ...
 -- Bank: the game only shows it while the bank is open; away from it every bank bag reports 0 slots
 -- [in-game 2026-12-08], so it's saved on every change while open and kept as "seen N ago".
 -- Soulbound items count for search and tooltips but are never offered for mail ("sendable" counts).
+-- Never saved while leaving the world or at logout: v0.11.0 saved there and every character's bags came out empty and
+-- gold 0, each saved at its logout time [in-game 2026-12-18]. A /reload's PLAYER_LOGOUT still reads full bags
+-- [in-game 2026-12-18 probe], so the empty read comes from a real logout or from an event fired while leaving: the
+-- probe below records which. Bag changes and PLAYER_MONEY keep both current instead.
 local Inv = CF:RegisterModule("Inventory")
 local Utils = CF.Utils
 local L = CF.L
@@ -16,6 +20,7 @@ local L = CF.L
 Inv.BAGS = { 0, 1, 2, 3, 4, 5 }  -- backpack, 4 bags, reagent bag (0 slots if none)
 local BANK_FIRST, BANK_LAST = 6, 14 -- Enum.BagIndex.CharacterBankTab_1..9 [docs]; 6 = the 48-slot bank [in-game]
 Inv.bankOpen = false
+Inv.inWorld = false   -- PLAYER_ENTERING_WORLD .. PLAYER_LEAVING_WORLD: bags and gold read true only then
 Inv.listeners = {}
 Inv.bankListeners = {}  -- fn(open) when the bank opens / closes (Modules/Bank.lua)
 
@@ -125,10 +130,14 @@ local function Scan(first, last, list)
     return all, bound, slots
 end
 
+-- Skipped outside the world and when the bags show no slots (the backpack always has 16: 0 = not readable yet).
 function Inv:SaveBags()
+    if not self.inWorld then return end
+    local all, bound, slots = Scan(nil, nil, self.BAGS)
+    if slots == 0 then return end
     local d = Mine()
     if not d then return end
-    d.bags, d.bagsBound = Scan(nil, nil, self.BAGS)
+    d.bags, d.bagsBound = all, bound
     d.bagsAt = time()
     Notify()
 end
@@ -147,6 +156,7 @@ function Inv:SaveBank()
 end
 
 function Inv:SaveMoney()
+    if not self.inWorld then return end
     local d = Mine()
     if not d then return end
     d.money, d.moneyAt = GetMoney() or 0, time()
@@ -409,7 +419,22 @@ local function NameArrived(id)
     end
 end
 
+-- Probe (retire once it has shown the cause): every bag / gold read from PLAYER_LEAVING_WORLD to PLAYER_LOGOUT,
+-- in CF.db.logoutProbe = { who =, { ev =, t =, slots =, kinds =, money = }, ... } (the last 12).
+local function Probe(event)
+    if event == "PLAYER_LEAVING_WORLD" then CF.db.logoutProbe = { who = CF.me } end
+    local list = CF.db.logoutProbe
+    if type(list) ~= "table" or #list >= 12 then return end
+    local all, _, slots = Scan(nil, nil, Inv.BAGS)
+    local kinds = 0
+    for _ in pairs(all) do kinds = kinds + 1 end
+    list[#list + 1] = { ev = event, t = GetTime and GetTime(), slots = slots, kinds = kinds, money = GetMoney and GetMoney() }
+end
+
 local function OnEvent(_, event, arg1)
+    if not Inv.inWorld and (event == "BAG_UPDATE_DELAYED" or event == "PLAYER_MONEY" or event == "PLAYER_LOGOUT") then
+        Probe(event)
+    end
     if event == "GET_ITEM_INFO_RECEIVED" then
         NameArrived(arg1)
     elseif event == "BAG_UPDATE_DELAYED" then
@@ -428,11 +453,12 @@ local function OnEvent(_, event, arg1)
     elseif event == "PLAYER_MONEY" then
         Inv:SaveMoney()
     elseif event == "PLAYER_ENTERING_WORLD" then
+        Inv.inWorld = true
         Inv:SaveBags()
         Inv:SaveMoney()
-    elseif event == "PLAYER_LOGOUT" then
-        Inv:SaveBags()
-        Inv:SaveMoney()
+    elseif event == "PLAYER_LEAVING_WORLD" then
+        Inv.inWorld = false
+        Probe(event)
     end
 end
 
@@ -469,7 +495,7 @@ end
 function Inv:OnEnable()
     frame = frame or CreateFrame("Frame", "CF_InventoryFrame")
     for _, e in ipairs({ "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED",
-                         "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "PLAYER_LOGOUT" }) do
+                         "PLAYER_MONEY", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT" }) do
         frame:RegisterEvent(e)
     end
     pcall(frame.RegisterEvent, frame, "PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
@@ -478,6 +504,7 @@ function Inv:OnEnable()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnTooltipItem)
     end
+    self.inWorld = true -- enabled in the world (login or /reload); PLAYER_ENTERING_WORLD follows and saves again
     self:SaveBags()
     self:SaveMoney()
 end

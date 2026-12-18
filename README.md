@@ -36,8 +36,8 @@ bags are full, then tells you what it took. COD and GM mail stay manual.
 
 ## Mailboxes, bags and banks of all your characters
 
-Courier remembers what each character's mailbox held (every time it opens one), what its bags hold (at login, on every
-change, at logout) and what its bank holds (whenever the bank is open: the game shows a bank only then, so it's
+Courier remembers what each character's mailbox held (every time it opens one), what its bags hold (at login and on every
+change) and what its bank holds (whenever the bank is open: the game shows a bank only then, so it's
 "seen 2 days ago"). Away from a mailbox, `/courier` or the minimap button opens the same window read-only: pick any
 of your characters to see their mailbox, bags and bank, with the mail expiry days still counting down. The place
 filter (Everywhere / Mailbox / Bags / Bank) narrows the list; each row says where the item is.
