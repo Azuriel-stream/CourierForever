@@ -11,11 +11,48 @@ local ADDON_NAME, CF = ...
 -- tab). Applying it orders the missing reagents for the requester (o.makes = the item) and lowers the item's order by
 -- the shortfall; a minimum stock rule then counts what its owner can craft from held / incoming reagents (rule.craft).
 -- One step only (ore → bar, not ore → bar → item).
+-- v0.12.0: reagents unticked in the Order reagents checklist (vendor items; CF.db.skipReagents, all characters and
+-- recipes) are never ordered, here or on the profession window.
 local Cr = CF:RegisterModule("Crafts")
 local Utils = CF.Utils
 local L = CF.L
 
 local function Realm() return CF.realm or Utils.Realm() end
+
+---------------------------------------------------------------------------------------------------
+-- Reagents the player doesn't want ordered
+---------------------------------------------------------------------------------------------------
+function Cr:Skipped(itemID) return CF.db.skipReagents[itemID] == true end
+
+function Cr:SetSkipped(itemID, skip)
+    CF.db.skipReagents[itemID] = skip and true or nil
+    CF.Orders:Touch() -- redraws the checklist and the Orders tab
+end
+
+-- What a reagent entry (need, have, ordered) lacks, and how much of that to order: e.missing, e.skip, e.add.
+function Cr:Fill(e)
+    e.missing = math.max(0, e.need - e.have - e.ordered)
+    e.skip = self:Skipped(e.itemID)
+    e.add = e.skip and 0 or e.missing
+    return e
+end
+
+-- "order 20" / "not ordered" / "ordered" / "enough", and its colour.
+function Cr:StateText(e)
+    if e.add > 0 then return string.format(L["REAGENTS_TIP_ORDER"], e.add), 1, 0.82, 0 end
+    if e.missing > 0 then return L["REAGENTS_TIP_SKIP"], 0.6, 0.6, 0.6 end
+    if e.have < e.need then return L["REAGENTS_TIP_ORDERED"], 0.4, 1, 0.4 end
+    return L["REAGENTS_TIP_OK"], 0.4, 1, 0.4
+end
+
+-- Chat: what's missing but was left out ("Coarse Thread ×15"), so the player knows what to buy.
+function Cr:SkippedText(list)
+    local parts = {}
+    for _, e in ipairs(list) do
+        if e.skip and e.missing > 0 then parts[#parts + 1] = string.format("%s ×%d", e.name, e.missing) end
+    end
+    return #parts > 0 and table.concat(parts, ", ") or nil
+end
 
 ---------------------------------------------------------------------------------------------------
 -- Recipes
@@ -142,6 +179,7 @@ local function HoldersText(name, itemID)
     end
     return table.concat(parts, ", ")
 end
+Cr.HoldersText = HoldersText
 
 -- Crafts `name` can make now from the reagents it holds (bags + bank + mailbox + on the way).
 local function ReadyCrafts(name, rec)
@@ -178,14 +216,14 @@ local function Reagent(crafter, id, need)
     local icon = info.i or select(5, C_Item.GetItemInfoInstant(id)) -- the name cache may hold no icon
     local have = CF.Stock:Have(crafter, id)
     local ordered = OpenRemaining(crafter, id)
-    return {
+    return Cr:Fill({
         itemID = id, name = info.n, icon = icon, link = info.l, quality = info.q, need = need, have = have,
-        ordered = ordered, add = math.max(0, need - have - ordered), holders = HoldersText(crafter, id),
-    }
+        ordered = ordered, holders = HoldersText(crafter, id),
+    })
 end
 
 -- For an open order: { short, crafts, makes, crafter, self (crafter is the requester), recipe, prof,
--- reagents = { { itemID, name, need, have, ordered, add, holders }, ... } } or nil (someone can send it, nobody can
+-- reagents = { { itemID, name, need, have, ordered, missing, skip, add, holders }, ... } } or nil (someone can send it, nobody can
 -- make it, or an alt already took it on: see Cr:Status).
 function Cr:Suggest(o)
     if not o or o.done or o.craftBy then return nil end
@@ -257,7 +295,9 @@ function Cr:Apply(o)
             placed[#placed + 1] = string.format("%s ×%d", r.name, r.add)
         end
     end
-    local what = #placed > 0 and table.concat(placed, ", ") or L["CRAFT_APPLIED_HELD"]
+    local skipped = self:SkippedText(s.reagents)
+    local what = #placed > 0 and table.concat(placed, ", ")
+        or (skipped and L["CRAFT_APPLIED_NONE"] or L["CRAFT_APPLIED_HELD"])
     if s.self then
         if o.auto then
             local rule = CF.Stock:Rules(o.requester)[o.itemID]
@@ -270,6 +310,7 @@ function Cr:Apply(o)
         CF.Orders:Touch()
         CF:Print(L["CRAFT_APPLIED_ALT"], o.name, s.short, o.requester, s.crafter, s.crafter, what)
     end
+    if skipped then CF:Print(L["REAGENTS_SKIPPED"], skipped) end
     return true
 end
 
@@ -295,15 +336,18 @@ function Cr:Remind()
 end
 
 -- Units of an item `name` could craft from what it holds, has coming and has ordered (minimum stock, rule.craft).
+-- Unticked reagents don't limit it: the player gets those (else the rule would order the item again right away).
+-- A recipe with nothing but unticked reagents counts what's really there.
 function Cr:Craftable(name, itemID)
     local rec = self:Recipe(name, itemID)
     if not rec then return 0 end
-    local crafts
+    local crafts, all
     for id, q in pairs(rec.g) do
         local n = math.floor((CF.Stock:Have(name, id) + OpenRemaining(name, id)) / q)
-        crafts = crafts and math.min(crafts, n) or n
+        all = all and math.min(all, n) or n
+        if not self:Skipped(id) then crafts = crafts and math.min(crafts, n) or n end
     end
-    return (crafts or 0) * rec.y
+    return (crafts or all or 0) * rec.y
 end
 
 ---------------------------------------------------------------------------------------------------

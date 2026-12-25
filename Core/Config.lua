@@ -22,6 +22,7 @@ CF.DefaultConfig = {
     expiryAlert = true,
     routes = {},           -- [realm] = { items = { [itemID] = name }, cats = { [category] = name } } (Modules/Routes.lua)
     crafts = {},           -- [realm] = { [fullName] = { [professionID] = learned item recipes } } (Modules/Crafts.lua)    -- at login, list mail expiring soon on any character
+    skipReagents = {},     -- [itemID] = true: unticked in the Order reagents checklist, never ordered as a reagent
     nextOrderId = 0,
     minimap = { angle = 200, hide = false },
     browsePos = nil,       -- { left, top } of the snapshot window after the player dragged it

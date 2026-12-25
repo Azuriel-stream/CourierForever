@@ -70,9 +70,12 @@ where it is); × removes a rule (its open order stays). An order you top up by h
 
 ### Order reagents
 
-On the profession window, **Order reagents** orders what this character is missing for the number of crafts in
-Blizzard's craft-count box: reagents × crafts, minus what it holds anywhere and what its open orders already ask
-for. The tooltip shows each reagent before you click.
+On the profession window, set the number of crafts in the box beside **Order reagents** and click it: a list opens
+beside the window with each reagent, what this character is missing (reagents × crafts, minus what it holds anywhere
+and what its open orders already ask for) and which of your characters hold it. Untick what you don't want ordered,
+such as vendor items, and press **Order ticked**. Unticked reagents stay unticked in every recipe and on all your
+characters until you tick them again; **Craft** on the Orders tab leaves them out too. Chat names what was missing but
+not ordered. **Shift-click** the button to order without the list.
 
 ### Crafting suggestions
 

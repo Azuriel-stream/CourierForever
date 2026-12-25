@@ -875,9 +875,9 @@ local function BuildOrderRow(parent, i)
         GameTooltip:AddLine(string.format(s.self and L["CRAFT_TIP"] or L["CRAFT_TIP_ALT"], s.crafter, s.prof or "?",
             s.makes, s.order.name, s.crafts, s.short), 1, 1, 1, true)
         for _, r in ipairs(s.reagents) do
+            local state, sr, sg, sb = CF.Crafts:StateText(r)
             GameTooltip:AddDoubleLine(string.format("%s %d / %d", r.name, math.min(r.have + r.ordered, r.need), r.need),
-                r.add > 0 and string.format(L["REAGENTS_TIP_ORDER"], r.add) or L["REAGENTS_TIP_OK"],
-                0.9, 0.9, 0.9, 1, 0.82, 0)
+                state, 0.9, 0.9, 0.9, sr, sg, sb)
         end
         GameTooltip:Show()
     end)
