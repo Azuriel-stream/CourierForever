@@ -288,6 +288,7 @@ function Kit.EditBox(parent, width, name, placeholder, clearable)
     local e = CreateFrame("EditBox", name, parent)
     e:SetSize(width, 22)
     e:SetAutoFocus(false)
+    e.focused = false
     e:SetFont(FontFile(), 12, "")
     e:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
     e:SetTextInsets(8, clearable and 24 or 8, 0, 0)

@@ -6,6 +6,8 @@ local ADDON_NAME, CF = ...
 --     snapshot (CF.db.pulls[realm][name][itemID] = units).
 --   * Put away: top up what the bank already holds: bag stacks of items the bank has go onto its partial stacks, then
 --     free bank slots. Never soulbound, never units an open order needs, never what was taken out this visit.
+--     v0.13.0: per item the player can untick it (stays in the bags) or hold some back ("keep 20"), remembered per
+--     character (CF.db.bankKeep[realm][name][itemID] = { off =, keep = }).
 -- Moves use the same container calls as the bags (split / pick up + drop), one per tick, waiting until both slots
 -- unlock again. Bank bags are 6..14 (Enum.BagIndex.CharacterBankTab_1..9) and readable only while the bank is open.
 local B = CF:RegisterModule("Bank")
@@ -74,6 +76,39 @@ end
 function B:DropPick(id)
     self:Picks()[id] = nil
     Notify()
+end
+
+---------------------------------------------------------------------------------------------------
+-- What stays in the bags: the player's choice per item, for this character
+---------------------------------------------------------------------------------------------------
+local function Choices()
+    local realm = Realm()
+    CF.db.bankKeep[realm] = CF.db.bankKeep[realm] or {}
+    local r = CF.db.bankKeep[realm]
+    if not CF.me then return {} end
+    r[CF.me] = r[CF.me] or {}
+    return r[CF.me]
+end
+
+-- unticked?, units to hold back
+function B:Choice(itemID)
+    local c = Choices()[itemID]
+    return c ~= nil and c.off == true, c and c.keep or 0
+end
+
+local function SaveChoice(itemID, off, keep)
+    Choices()[itemID] = (off or keep > 0) and { off = off or nil, keep = keep > 0 and keep or nil } or nil
+    Notify()
+end
+
+function B:SetOff(itemID, off)
+    local _, keep = self:Choice(itemID)
+    SaveChoice(itemID, off and true or false, keep)
+end
+
+function B:SetKeep(itemID, n)
+    local off = self:Choice(itemID)
+    SaveChoice(itemID, off, math.max(0, math.floor(tonumber(n) or 0)))
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -211,30 +246,44 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Put away: top up what the bank already holds
 ---------------------------------------------------------------------------------------------------
--- Sorted by name: { { itemID, name, amount }, ... }
-function B:PutAwayList()
+-- Every bag item that could go to the bank, sorted by name:
+-- { { itemID, name, icon, quality, link, inBags, reserved, off, keep, amount }, ... }
+-- reserved = just taken out / still wanted by an order / marked to take out: never offered. An item with nothing beyond
+-- that isn't listed. amount = what goes after the player's own choice (0 when unticked or all held back).
+function B:StoreRows()
     if not self:IsOpen() then return {} end
     local inBank = Units(BankBags(), false)
     local inBags = Units(CF.Inventory.BAGS, true)
     local list, picks = {}, self:Picks()
     for id, n in pairs(inBags) do
         if (inBank[id] or 0) > 0 then
-            -- just taken out / still wanted by an order / still marked to take out
-            local keep = (B.pulled[id] or 0) + OrderNeed(id) + (picks[id] or 0)
-            local amount = n - keep
+            local reserved = (B.pulled[id] or 0) + OrderNeed(id) + (picks[id] or 0)
             -- locked stacks (on a mail, mid-move) can't be moved: count only unlocked ones
             local movable = 0
             for _, s in ipairs(Utils.BagStacks(id)) do
                 if not s.bound and not s.locked then movable = movable + s.count end
             end
-            amount = math.min(amount, movable)
-            if amount > 0 then
+            if math.min(n - reserved, movable) > 0 then
+                local off, keep = self:Choice(id)
                 local c = CF.Inventory:ItemInfo(id)
-                list[#list + 1] = { itemID = id, name = c.n, icon = c.i, quality = c.q, amount = amount }
+                list[#list + 1] = {
+                    itemID = id, name = c.n, icon = c.i, quality = c.q, link = c.l, inBags = n,
+                    reserved = math.min(reserved, n), off = off, keep = keep,
+                    amount = off and 0 or math.max(0, math.min(n - reserved - keep, movable)),
+                }
             end
         end
     end
     table.sort(list, function(a, b) return a.name < b.name end)
+    return list
+end
+
+-- The rows something goes to the bank from.
+function B:PutAwayList()
+    local list = {}
+    for _, e in ipairs(self:StoreRows()) do
+        if e.amount > 0 then list[#list + 1] = e end
+    end
     return list
 end
 
@@ -461,10 +510,13 @@ function B:StartPull(entries)
     return Start("pull", tasks)
 end
 
-function B:StartPutAway()
+-- Put items away: `entries` from StoreRows / PutAwayList (one item), or everything on the PutAwayList.
+function B:StartPutAway(entries)
     local tasks = {}
-    for _, e in ipairs(self:PutAwayList()) do
-        tasks[#tasks + 1] = { dir = "store", itemID = e.itemID, name = e.name, amount = e.amount, done = 0 }
+    for _, e in ipairs(entries or self:PutAwayList()) do
+        if e.amount > 0 then
+            tasks[#tasks + 1] = { dir = "store", itemID = e.itemID, name = e.name, amount = e.amount, done = 0 }
+        end
     end
     return Start("store", tasks)
 end

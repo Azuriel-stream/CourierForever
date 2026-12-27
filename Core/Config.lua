@@ -16,6 +16,7 @@ CF.DefaultConfig = {
     tooltipCounts = true,  -- item tooltips list who holds the item where
     place = "ALL",         -- last place filter (everywhere / mailbox / bags / bank)
     pulls = {},            -- [realm] = { [fullName] = { [itemID] = units to take out of the bank } } (Modules/Bank.lua)
+    bankKeep = {},         -- [realm] = { [fullName] = { [itemID] = { off = never put away, keep = units to hold back } } }
     bankTrace = {},        -- the last bank take / put away, step by step (/courier banklog)
     stock = {},            -- [realm] = { [fullName] = { [itemID] = minimum stock rule } } (Modules/Stock.lua)
     transit = {},          -- [realm] = { [fullName] = { [itemID] = { n, at } } }: Courier mail not yet seen there
