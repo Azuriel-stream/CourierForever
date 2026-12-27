@@ -5,7 +5,8 @@ local ADDON_NAME, CF = ...
 --     (what this character's bags and mailbox don't already cover) + items the player marked "pull" from their own
 --     snapshot (CF.db.pulls[realm][name][itemID] = units).
 --   * Put away: top up what the bank already holds: bag stacks of items the bank has go onto its partial stacks, then
---     free bank slots. Never soulbound, never units an open order needs, never what was taken out this visit.
+--     free bank slots. Never units an open order needs, never what was taken out this visit. Soulbound items only if
+--     they stack (user decision 2026-12-27, v0.13.1): food and the like, not a spare copy of worn gear.
 --     v0.13.0: per item the player can untick it (stays in the bags) or hold some back ("keep 20"), remembered per
 --     character (CF.db.bankKeep[realm][name][itemID] = { off =, keep = }).
 -- Moves use the same container calls as the bags (split / pick up + drop), one per tick, waiting until both slots
@@ -246,6 +247,9 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Put away: top up what the bank already holds
 ---------------------------------------------------------------------------------------------------
+-- A bag stack that may go to the bank: soulbound only if the item stacks.
+local function Storable(s, itemID) return not s.bound or Utils.MaxStack(itemID) > 1 end
+
 -- Every bag item that could go to the bank, sorted by name:
 -- { { itemID, name, icon, quality, link, inBags, reserved, off, keep, amount }, ... }
 -- reserved = just taken out / still wanted by an order / marked to take out: never offered. An item with nothing beyond
@@ -253,23 +257,31 @@ end
 function B:StoreRows()
     if not self:IsOpen() then return {} end
     local inBank = Units(BankBags(), false)
-    local inBags = Units(CF.Inventory.BAGS, true)
+    local inBags = Units(CF.Inventory.BAGS, false)
     local list, picks = {}, self:Picks()
-    for id, n in pairs(inBags) do
+    for id in pairs(inBags) do
         if (inBank[id] or 0) > 0 then
-            local reserved = (B.pulled[id] or 0) + OrderNeed(id) + (picks[id] or 0)
             -- locked stacks (on a mail, mid-move) can't be moved: count only unlocked ones
-            local movable = 0
+            local free, freeMovable, bound, boundMovable = 0, 0, 0, 0
             for _, s in ipairs(Utils.BagStacks(id)) do
-                if not s.bound and not s.locked then movable = movable + s.count end
+                local movable = s.locked and 0 or s.count
+                if not s.bound then
+                    free, freeMovable = free + s.count, freeMovable + movable
+                elseif Storable(s, id) then
+                    bound, boundMovable = bound + s.count, boundMovable + movable
+                end
             end
-            if math.min(n - reserved, movable) > 0 then
+            -- only unbound units can be reserved: bound ones are never mailed or taken out by Courier
+            local reserved = math.min(free, (B.pulled[id] or 0) + OrderNeed(id) + (picks[id] or 0))
+            local n = free + bound
+            local offer = math.min(free - reserved, freeMovable) + boundMovable
+            if offer > 0 then
                 local off, keep = self:Choice(id)
                 local c = CF.Inventory:ItemInfo(id)
                 list[#list + 1] = {
                     itemID = id, name = c.n, icon = c.i, quality = c.q, link = c.l, inBags = n,
-                    reserved = math.min(reserved, n), off = off, keep = keep,
-                    amount = off and 0 or math.max(0, math.min(n - reserved - keep, movable)),
+                    reserved = reserved, off = off, keep = keep,
+                    amount = off and 0 or math.max(0, math.min(n - reserved - keep, offer)),
                 }
             end
         end
@@ -400,20 +412,25 @@ local function MoveOne(job, t)
         end
         job.move = { src = src, n = n, bag = bag, slot = slot }
     else
-        -- Smallest bag stack first; onto the fullest bank stack it fits (part of it if only part fits), else a free
-        -- bank slot.
+        -- Soulbound stacks first (what's reserved is unbound), then the smallest; onto the fullest bank stack it fits (part
+        -- of it if only part fits; bound onto bound only), else a free bank slot.
         local list = {}
         for _, s in ipairs(Utils.BagStacks(t.itemID)) do
-            if not s.locked and not s.bound then list[#list + 1] = s end
+            if not s.locked and Storable(s, t.itemID) then list[#list + 1] = s end
         end
         if #list == 0 then return false end
-        table.sort(list, function(a, b) return a.count < b.count end)
+        table.sort(list, function(a, b)
+            if (not a.bound) ~= (not b.bound) then return a.bound and true or false end
+            return a.count < b.count
+        end)
         local src = list[1]
         local n = math.min(src.count, t.amount)
         local max = Utils.MaxStack(t.itemID)
         local dst
         for _, s in ipairs(B:BankStacks(t.itemID)) do
-            if not s.locked and not s.bound and s.count < max and (not dst or s.count > dst.count) then dst = s end
+            if not s.locked and (not s.bound) == (not src.bound) and s.count < max and (not dst or s.count > dst.count) then
+                dst = s
+            end
         end
         local bag, slot
         if dst then

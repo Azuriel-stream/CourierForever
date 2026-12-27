@@ -117,7 +117,8 @@ or store; its X closes it until your next visit):
   panel says how many free bag slots that needs; bank slots holding these items, and their page tabs, get a gold
   frame.
 - **Put away:** tops up what the bank already holds: those items move from your bags onto the bank's stacks, then
-  into free bank slots. Never soulbound items, never what an open order still needs, never what you just took out.
+  into free bank slots. Never what an open order still needs, never what you just took out, and no soulbound items
+  that don't stack (gear).
   One row per item, and you decide what goes:
   - **Tick:** ticked items go to the bank, unticked ones stay in your bags. New items start ticked.
   - **keep:** how many to hold back. With 35 in your bags and keep at 20, 15 go.
